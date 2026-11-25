@@ -50,7 +50,7 @@ def _get_full_triangle(X, ultimate, is_cumulative=True):
         + emergence[emergence.valuation >= X.valuation_date]
     )
 
-    emergence.valuation_date = pd.to_datetime(options.ULT_VAL)
+    emergence.valuation_date = pd.Timestamp(options.ULT_VAL)
     emergence.values = emergence.values.cumprod(axis=3) - 1
 
     # Shifting the CDFs by development age, and renaming the last column as 9999

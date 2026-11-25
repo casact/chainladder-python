@@ -230,7 +230,7 @@ class DevelopmentConstant(DevelopmentBase):
         self.ldf_ = obj
         self.ldf_.is_pattern = True
         self.ldf_.is_cumulative = False
-        self.ldf_.valuation_date = pd.to_datetime(options.ULT_VAL)
+        self.ldf_.valuation_date = pd.Timestamp(options.ULT_VAL)
         return self
 
     @staticmethod

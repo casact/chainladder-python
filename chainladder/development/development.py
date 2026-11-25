@@ -566,7 +566,7 @@ class Development(DevelopmentBase):
         xp = X.get_array_module()
         obj.values = xp.ones(obj.shape)[..., :-1] * params[..., idx : idx + 1, :]
         obj.ddims = X.link_ratio.ddims
-        obj.valuation_date = pd.to_datetime(options.ULT_VAL)
+        obj.valuation_date = pd.Timestamp(options.ULT_VAL)
         obj.is_pattern = True
         obj.is_cumulative = False
         obj.virtual_columns.columns = {}

@@ -339,7 +339,7 @@ class ClarkLDF(DevelopmentBase):
         obj.is_cumulative = False
         obj._set_slicers()
         self.ldf_ = obj
-        self.ldf_.valuation_date = pd.to_datetime(options.ULT_VAL)
+        self.ldf_.valuation_date = pd.Timestamp(options.ULT_VAL)
         rows = index_labels
         self.omega_ = pd.DataFrame(
             params[..., 0, 0], index=rows, columns=X.columns.to_list()
