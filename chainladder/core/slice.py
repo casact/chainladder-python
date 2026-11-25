@@ -81,7 +81,7 @@ class _LocBase:
         obj.odims, obj.ddims = obj.odims[o_idx], obj.ddims[d_idx]
         from chainladder import options
 
-        if obj.valuation_date < pd.to_datetime(options.ULT_VAL) or not getattr(
+        if obj.valuation_date < pd.Timestamp(options.ULT_VAL) or not getattr(
             obj, "is_pattern", False
         ):
             obj.valuation_date = cast(
@@ -1013,7 +1013,7 @@ class TriangleSlicer:
         # Update the triangle's valuation date by computing the max valuation on the remaining cells,
         # limited by the current valuation date in case the valuation periods extend beyond it, i.e.,
         # in the case of tails.
-        if obj.valuation_date < pd.to_datetime(options.ULT_VAL) or not getattr(
+        if obj.valuation_date < pd.Timestamp(options.ULT_VAL) or not getattr(
             obj, "is_pattern", False
         ):
             obj.valuation_date = min(obj.valuation[key].max(), obj.valuation_date)

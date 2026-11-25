@@ -716,7 +716,7 @@ class Triangle(TriangleBase):
 
         if (
             len(check_origin) != len(self.odims)
-            and pd.to_datetime(options.ULT_VAL) != self.valuation_date
+            and pd.Timestamp(options.ULT_VAL) != self.valuation_date
             and not self.is_pattern
         ):
             self.odims: np.ndarray = check_origin
