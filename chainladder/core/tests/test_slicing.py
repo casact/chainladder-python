@@ -572,10 +572,10 @@ def test_set_stepped_origin_development_raises(raa: Triangle) -> None:
             raa_copy.iloc[0, 0, :, ::2] = raa.iloc[0, 0, :, :5]
 
 
-def test_reversed_and_coarser_grain_still_work(raa: Triangle) -> None:
+def test_reversed_axes_still_work(raa: Triangle) -> None:
     """
-    Reverse the origin and development axes and coarsen the development grain. Each keeps working
-    after stepped slices started to raise (#1649).
+    Reverse the origin and development axes. This keeps working after stepped slices started to
+    raise (#1649).
 
     Parameters
     ----------
@@ -591,13 +591,30 @@ def test_reversed_and_coarser_grain_still_work(raa: Triangle) -> None:
     assert reversed_tr.shape == raa.shape
     assert list(reversed_tr.origin.year) == list(raa.origin.year)[::-1]
     assert raa.latest_diagonal.shape == (1, 1, 10, 1)
-    quarterly = cl.load_sample("quarterly")
-    yearly = quarterly.grain("OYDY")
+
+
+def test_coarser_development_grain_still_works(qtr: Triangle) -> None:
+    """
+    Coarsen the quarterly development grain to yearly. This keeps working after stepped slices
+    started to raise (#1649).
+
+    Parameters
+    ----------
+    qtr: Triangle
+        The quarterly sample data set fixture.
+
+    Returns
+    -------
+    None
+
+    """
+    yearly = qtr.grain("OYDY")
     assert yearly.shape == (1, 2, 12, 12)
-    assert list(yearly.ddims) == list(range(3, 136, 12))
-    keep = np.isin(quarterly.ddims, yearly.ddims)
+    assert list(yearly.development) == list(range(3, 136, 12))
+    keep = qtr.development.isin(yearly.development).to_numpy()
     np.testing.assert_allclose(
-        np.nan_to_num(yearly.values), np.nan_to_num(quarterly.values[..., keep])
+        np.nan_to_num(yearly.set_backend("numpy").values),
+        np.nan_to_num(qtr.set_backend("numpy").values[..., keep]),
     )
 
 
