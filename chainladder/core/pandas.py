@@ -681,13 +681,12 @@ class TrianglePandas(_TrianglePandasBase):
         # Case when triangle has multiple development periods, e.g., not latest diagonal or ultimate.
         if obj.shape[-1] != 1:
             # Flag the development periods that have data.
-            ddim = list((xp.nansum(obj.values[0, 0, :], -2) != 0).astype("int"))
-            # Find the first and last development periods with data by position. Pattern labels
-            # such as "12-24" are strings, so comparing labels would sort "120-132" before "24-36".
-            min_ddim = ddim.index(1)
-            max_ddim = len(ddim) - 1 - ddim[::-1].index(1)
-            # Slice the Triangle by the development periods that have data.
-            obj = self.iloc[..., min_ddim : max_ddim + 1]
+            has_data = list((xp.nansum(obj.values[0, 0, :], -2) != 0).astype("int"))
+            # Take the positions of those periods along tri.development. Pattern labels such as
+            # "12-24" are strings, so a min and max over labels would sort "120-132" before "24-36".
+            positions = [i for i, flag in enumerate(has_data) if flag]
+            # Slice the Triangle from the first to the last development period with data.
+            obj = self.iloc[..., min(positions) : max(positions) + 1]
             obj = cast("TriangleProtocol", cast(object, obj))
             # Slice the triangle by the origin periods that have data.
             return obj[(self.origin >= min_odim) & (self.origin <= max_odim)]
