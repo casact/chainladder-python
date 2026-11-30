@@ -165,10 +165,14 @@ class TrianglePandas(_TrianglePandasBase):
         return _triangle_aggregate(self, "nancumsum", axis, *args, **kwargs)
 
     def quantile(
-        self, axis: str | int | None = None, *args: Any, **kwargs: Any
+        self,
+        q: float = 0.5,
+        axis: str | int | None = None,
+        *args: Any,
+        **kwargs: Any,
     ) -> Triangle:
         """Refer to pandas for ``quantile`` functionality."""
-        return _triangle_aggregate(self, "nanquantile", axis, *args, **kwargs)
+        return _triangle_aggregate(self, "nanquantile", axis, q, *args, **kwargs)
 
     def diff(
         self, axis: str | int | None = None, *args: Any, **kwargs: Any
