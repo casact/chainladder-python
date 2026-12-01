@@ -268,6 +268,17 @@ def test_process_dist_rejects_unknown_values(raa):
         cl.BootstrapODPSample(n_sims=5, process_dist="od poisson").fit(raa)
 
 
+def test_methods_reject_unknown_process_dist_on_the_sample(raa):
+    """
+    Check that a method fit rejects a sample whose ``process_dist`` was
+    changed after sampling to a value it cannot draw.
+    """
+    sims = cl.BootstrapODPSample(n_sims=5, random_state=42).fit_transform(raa)
+    sims.process_dist = "od poisson"
+    with pytest.raises(ValueError, match="process_dist must be"):
+        cl.Chainladder().fit(sims)
+
+
 def test_fit_on_a_copy_or_slice_uses_its_own_values(raa):
     """
     Check that a copy fits like the sample and a slice of simulations fits
