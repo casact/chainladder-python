@@ -324,13 +324,69 @@ def test_gridsearch_passes_y_to_two_argument_scorers(raa):
     assert grid.results_["without_y"].iloc[0] == grid.results_["ibnr"].iloc[0]
 
 
-def test_gridsearch_scorer_with_default_argument_gets_only_the_model(raa):
+def test_gridsearch_passes_y_to_scorers_with_y_none(raa):
+    def keyword_only(model, *, y=None):
+        return y is raa
+
+    def var_keyword(model, **kwargs):
+        return kwargs["y"] is raa
+
+    def var_positional(*args):
+        return args[1] is raa
+
     grid = cl.GridSearch(
         cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
         {"dev__n_periods": [-1]},
-        scoring={"score": lambda model, k=2: k},
+        scoring={
+            "default": lambda model, y=None: y is raa,
+            "keyword_only": keyword_only,
+            "var_keyword": var_keyword,
+            "var_positional": var_positional,
+        },
     ).fit(raa, y=raa)
-    assert grid.results_["score"].iloc[0] == 2
+    assert grid.results_.iloc[0][
+        ["default", "keyword_only", "var_keyword", "var_positional"]
+    ].all()
+
+
+def test_gridsearch_one_argument_scorers_get_only_the_model(raa):
+    def one_argument(model):
+        return float(model.named_steps.model.ibnr_.sum())
+
+    grid = cl.GridSearch(
+        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
+        {"dev__n_periods": [-1]},
+        scoring={
+            "function": one_argument,
+            "lambda": lambda model: float(model.named_steps.model.ibnr_.sum()),
+            "ibnr": cl.GridSearch.ibnr,
+        },
+    ).fit(raa, y=raa)
+    row = grid.results_.iloc[0]
+    assert row["function"] == row["lambda"] == row["ibnr"]
+
+
+def test_gridsearch_scorer_without_signature_gets_y(raa):
+    class Scorer:
+        __signature__ = property(lambda self: (_ for _ in ()).throw(ValueError()))
+
+        def __call__(self, model, y):
+            return y is raa
+
+    grid = cl.GridSearch(
+        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
+        {"dev__n_periods": [-1]},
+        scoring={"score": Scorer()},
+    ).fit(raa, y=raa)
+    assert grid.results_["score"].iloc[0]
+
+
+def test_builtin_scorers_ignore_y(raa):
+    model = cl.Pipeline(
+        steps=[("dev", cl.Development()), ("model", cl.Chainladder())]
+    ).fit(raa)
+    assert cl.GridSearch.ibnr(model, raa) == cl.GridSearch.ibnr(model)
+    assert cl.GridSearch.ldf(model, raa).equals(cl.GridSearch.ldf(model))
 
 
 def _ultimate_search(scoring):
@@ -399,3 +455,16 @@ def test_ultimate_error_scorers_reject_y_that_does_not_match(raa, genins):
     assert other_origins.shape == (1, 1, 10, 1)
     with pytest.raises(ValueError, match="index, columns and origins"):
         search.fit(raa, y=other_origins)
+
+
+def test_ultimate_error_keeps_the_triangle(clrd):
+    from chainladder.workflow.gridsearch import _ultimate_error
+
+    paid = clrd["CumPaidLoss"].groupby("LOB").sum()
+    model = cl.Chainladder().fit(paid)
+    error = _ultimate_error(model, model.ultimate_ - 1, "error")
+    assert isinstance(error, cl.Triangle)
+    assert error.index.equals(model.ultimate_.index)
+    assert list(error.columns) == list(model.ultimate_.columns)
+    assert error.origin.equals(model.ultimate_.origin)
+    assert np.allclose(error.values[np.isfinite(error.values)], 1)
