@@ -79,6 +79,82 @@ def test_arithmetic_grain_mismatch_raises(raa: Triangle, qtr: Triangle) -> None:
         raa + qtr
 
 
+def _annual_triangle(start_month: int, scale: float) -> Triangle:
+    """Build a two-origin annual triangle whose years start in ``start_month``."""
+    import chainladder as cl
+
+    rows = []
+    for i, year in enumerate([2001, 2002]):
+        origin = pd.Timestamp(year, start_month, 1)
+        for age in range(1, 3 - i):
+            valuation = origin + pd.DateOffset(years=age) - pd.Timedelta(days=1)
+            rows.append({"origin": origin, "valuation": valuation, "paid": scale * age})
+    return cl.Triangle(
+        pd.DataFrame(rows),
+        origin="origin",
+        valuation="valuation",
+        columns="paid",
+        cumulative=True,
+    )
+
+
+@pytest.mark.parametrize("backend", ["numpy", "sparse"])
+@pytest.mark.parametrize("op", [operator.add, operator.sub, operator.mul])
+def test_arithmetic_origin_period_mismatch_raises(backend: str, op) -> None:
+    """
+    Arithmetic on triangles whose annual origins close in different months
+    raises an error that names both origin frequencies (#1649).
+
+    Parameters
+    ----------
+    backend : str
+        The array backend both triangles use.
+    op : callable
+        The arithmetic operator applied to the two triangles.
+
+    Returns
+    -------
+    None
+    """
+    jan = _annual_triangle(1, 100.0).set_backend(backend)
+    jul = _annual_triangle(7, 10.0).set_backend(backend)
+    assert jan.origin_grain == jul.origin_grain == "Y"
+    with pytest.raises(ValueError, match="Got origins of Y-DEC and Y-JUN."):
+        op(jan, jul)
+    with pytest.raises(ValueError, match="Got origins of Y-JUN and Y-DEC."):
+        op(jul, jan)
+
+
+def test_arithmetic_origin_period_check_allows_single_origin() -> None:
+    """
+    A single-origin triangle still broadcasts across a triangle whose origin
+    periods close in another month.
+
+    Returns
+    -------
+    None
+    """
+    jan = _annual_triangle(1, 100.0)
+    jul = _annual_triangle(7, 10.0)
+    result = jan - jul.sum("origin")
+    assert result.shape == jan.shape
+    assert str(result.origin.dtype) == "period[Y-DEC]"
+
+
+def test_arithmetic_same_origin_periods_still_work() -> None:
+    """
+    Triangles with the same origin periods combine as before.
+
+    Returns
+    -------
+    None
+    """
+    jul = _annual_triangle(7, 10.0)
+    result = jul + jul
+    assert result.shape == jul.shape
+    assert np.allclose(np.nan_to_num(result.values), 2 * np.nan_to_num(jul.values))
+
+
 def test_non_overlapping_odims(raa: Triangle) -> None:
     """
     Union of same-shape triangles with non-overlapping origin rows.

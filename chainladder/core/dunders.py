@@ -69,6 +69,14 @@ class TriangleDunders:
             raise ValueError(
                 "Triangle arithmetic requires both triangles to be the same grain."
             )
+        # Triangles whose origin periods close in different months share a
+        # grain but not their origin periods, so their origin rows never line up.
+        if min(x.shape[2], y.shape[2]) > 1 and x.origin.dtype != y.origin.dtype:
+            raise ValueError(
+                "Triangle arithmetic requires both triangles to have the same "
+                f"origin periods. Got origins of {x.origin.freqstr} and "
+                f"{y.origin.freqstr}."
+            )
         return x, y
 
     def _prep_index(self, x, y):
