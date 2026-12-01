@@ -320,10 +320,16 @@ def test_gridsearch_passes_y_to_two_argument_scorers(raa):
     grid = cl.GridSearch(
         cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
         {"dev__n_periods": [-1]},
-        scoring={"with_y": with_y, "without_y": without_y, "ibnr": cl.GridSearch.ibnr},
+        scoring={
+            "with_y": with_y,
+            "without_y": without_y,
+            "lambda": lambda model: float(model.named_steps.model.ibnr_.sum()),
+            "ibnr": cl.GridSearch.ibnr,
+        },
     ).fit(raa, y=actual)
     assert seen[0] is actual
-    assert grid.results_["without_y"].iloc[0] == grid.results_["ibnr"].iloc[0]
+    row = grid.results_.iloc[0]
+    assert row["without_y"] == row["lambda"] == row["ibnr"]
 
 
 def test_gridsearch_passes_y_to_scorers_with_y_none(raa):
@@ -339,46 +345,8 @@ def test_gridsearch_passes_y_to_scorers_with_y_none(raa):
     def var_positional(*args):
         return args[1] is actual
 
-    grid = cl.GridSearch(
-        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
-        {"dev__n_periods": [-1]},
-        scoring={
-            "default": lambda model, y=None: y is actual,
-            "keyword_only": keyword_only,
-            "var_keyword": var_keyword,
-            "var_positional": var_positional,
-        },
-    ).fit(raa, y=actual)
-    assert grid.results_.iloc[0][
-        ["default", "keyword_only", "var_keyword", "var_positional"]
-    ].all()
-
-
-def test_gridsearch_one_argument_scorers_get_only_the_model(raa):
-    # A copy of raa keeps y a different object from X.
-    actual = raa.copy()
-
-    def one_argument(model):
-        return float(model.named_steps.model.ibnr_.sum())
-
-    grid = cl.GridSearch(
-        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
-        {"dev__n_periods": [-1]},
-        scoring={
-            "function": one_argument,
-            "lambda": lambda model: float(model.named_steps.model.ibnr_.sum()),
-            "ibnr": cl.GridSearch.ibnr,
-        },
-    ).fit(raa, y=actual)
-    row = grid.results_.iloc[0]
-    assert row["function"] == row["lambda"] == row["ibnr"]
-
-
-def test_gridsearch_scorer_without_signature_gets_y(raa):
-    # A copy of raa keeps y a different object from X.
-    actual = raa.copy()
-
-    class Scorer:
+    # A scorer whose signature cannot be read gets y as well.
+    class NoSignature:
         __signature__ = property(lambda self: (_ for _ in ()).throw(ValueError()))
 
         def __call__(self, model, y):
@@ -387,9 +355,17 @@ def test_gridsearch_scorer_without_signature_gets_y(raa):
     grid = cl.GridSearch(
         cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
         {"dev__n_periods": [-1]},
-        scoring={"score": Scorer()},
+        scoring={
+            "default": lambda model, y=None: y is actual,
+            "keyword_only": keyword_only,
+            "var_keyword": var_keyword,
+            "var_positional": var_positional,
+            "no_signature": NoSignature(),
+        },
     ).fit(raa, y=actual)
-    assert grid.results_["score"].iloc[0]
+    assert grid.results_.iloc[0][
+        ["default", "keyword_only", "var_keyword", "var_positional", "no_signature"]
+    ].all()
 
 
 def test_builtin_scorers_ignore_y(raa):
