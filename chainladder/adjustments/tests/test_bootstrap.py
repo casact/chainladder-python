@@ -208,3 +208,80 @@ def test_hat_matrix_fallback_leaves_hat_adj_unchanged():
     assert est.hat_adj is True
     assert est.get_params()["hat_adj"] is True
     assert not hasattr(est, "had_adj")
+
+
+def test_sample_carries_process_settings_as_values(raa):
+    """
+    Check that the sample carries ``process_dist``, ``scale_`` and the seed as
+    plain values, with no method bound to the sample (#1703).
+    """
+    model = cl.BootstrapODPSample(n_sims=10, random_state=42).fit(raa)
+    sims = model.transform(raa)
+    assert sims.process_dist == "gamma"
+    assert sims.scale_ == model.scale_
+    assert sims.random_state == 42
+    assert not hasattr(sims, "_get_process_variance")
+
+
+@pytest.mark.parametrize(
+    "estimator",
+    [cl.Chainladder, cl.MackChainladder, cl.Benktander, cl.BornhuetterFerguson],
+)
+def test_process_dist_none_gives_parameter_risk_only(raa, estimator):
+    """
+    Check that ``process_dist=None`` leaves process variance out of fit and
+    predict, keeps ``scale_`` as fitted, and leaves the gamma draws unchanged
+    for the default (#1703).
+    """
+    kwargs = (
+        {} if estimator in (cl.Chainladder, cl.MackChainladder) else {"apriori": 1.0}
+    )
+    weight = None if not kwargs else raa.latest_diagonal * 0 + 60000
+    with_pv = cl.BootstrapODPSample(n_sims=50, random_state=42).fit_transform(raa)
+    without = cl.BootstrapODPSample(
+        n_sims=50, random_state=42, process_dist=None
+    ).fit_transform(raa)
+    assert without.process_dist is None
+    assert without.scale_ == with_pv.scale_
+    assert np.allclose(without.values, with_pv.values, equal_nan=True)
+
+    noisy = estimator(**kwargs).fit(with_pv, sample_weight=weight)
+    plain = estimator(**kwargs).fit(without, sample_weight=weight)
+    assert noisy.process_variance_ is not None
+    assert plain.process_variance_ is None
+    assert not np.allclose(noisy.ultimate_.values, plain.ultimate_.values)
+    assert np.allclose(
+        plain.full_triangle_.values[..., -1:], plain.ultimate_.values, equal_nan=True
+    )
+    if estimator is cl.MackChainladder:
+        # MackChainladder.predict fails on a sample with several simulations
+        # on main, with or without process variance.
+        return
+    pred = plain.predict(without, sample_weight=weight)
+    assert pred.process_variance_ is None
+    assert np.allclose(pred.ultimate_.values, plain.ultimate_.values, equal_nan=True)
+
+
+def test_process_dist_rejects_unknown_values(raa):
+    """Check that ``fit`` rejects a ``process_dist`` it cannot draw."""
+    with pytest.raises(ValueError, match="process_dist must be"):
+        cl.BootstrapODPSample(n_sims=5, process_dist="od poisson").fit(raa)
+
+
+def test_fit_on_a_copy_or_slice_uses_its_own_values(raa):
+    """
+    Check that a copy fits like the sample and a slice of simulations fits
+    with its own rows. The draws used to come from the original sample, so a
+    fit on ``sims.iloc[:5]`` returned all the simulations (#1703, #1706).
+    """
+    sims = cl.BootstrapODPSample(n_sims=10, random_state=42).fit_transform(raa)
+    full = cl.Chainladder().fit(sims)
+    assert np.allclose(
+        cl.Chainladder().fit(sims.copy()).ultimate_.values,
+        full.ultimate_.values,
+        equal_nan=True,
+    )
+    part = cl.Chainladder().fit(sims.iloc[:5])
+    assert part.ultimate_.shape == (5, 1, 10, 1)
+    assert part.process_variance_ is not None
+    assert part.process_variance_.shape[0] == 5

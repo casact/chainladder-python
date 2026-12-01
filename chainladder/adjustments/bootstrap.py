@@ -8,7 +8,6 @@ from chainladder.utils.utility_functions import RandomStateMixin
 import numpy as np
 import pandas as pd
 from warnings import warn
-import types
 
 
 class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
@@ -43,6 +42,12 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         used by np.random and keeps it as ``random_state_``. With several
         columns, each column then draws its own seed, so the columns' draws
         stay independent.
+    process_dist: str or None (default="gamma")
+        Distribution of the process variance that a method fit on the sample
+        adds to each future incremental cell. ``"gamma"`` draws gamma noise
+        with variance ``scale_`` times the expected value. ``None`` leaves
+        process variance out, so ``full_triangle_`` and ``ultimate_`` carry
+        parameter risk only and ``process_variance_`` is ``None``.
 
     Attributes
     ----------
@@ -164,6 +169,7 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         drop_low=None,
         drop_valuation=None,
         random_state=None,
+        process_dist="gamma",
     ):
         self.n_sims = n_sims
         self.n_periods = n_periods
@@ -173,8 +179,13 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         self.drop_low = drop_low
         self.drop_valuation = drop_valuation
         self.random_state = random_state
+        self.process_dist = process_dist
 
     def fit(self, X, y=None, sample_weight=None):
+        if self.process_dist not in ("gamma", None):
+            raise ValueError(
+                f"process_dist must be 'gamma' or None, got {self.process_dist!r}."
+            )
         self._record_random_state()
         if X.shape[1] > 1:
             from chainladder.utils.utility_functions import concat
@@ -377,20 +388,5 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         X_new = self.resampled_triangles_
         X_new.scale_ = self.scale_
         X_new.random_state = self.random_state_
-        X_new._get_process_variance = types.MethodType(_get_process_variance, X_new)
+        X_new.process_dist = self.process_dist
         return X_new
-
-
-def _get_process_variance(self, full_triangle):
-    """Inserts random noise into the full triangles and full expectations"""
-    # if self.process_dist == 'od poisson':
-    #    process_triangle = np.nan_to_num(np.array([random_state.poisson(lam=abs(item))*np.sign(np.nan_to_num(item))for item in sim_exp_incr_triangle]))
-    xp = full_triangle.get_array_module()
-    lower_tri = full_triangle.cum_to_incr() - self.cum_to_incr()
-    random_state = RandomStateMixin._check_random_state(
-        RandomStateMixin._process_variance_seed(self.random_state), xp
-    )
-    lower_tri.values = random_state.gamma(
-        shape=abs(lower_tri.values) / self.scale_, scale=self.scale_
-    ) * xp.sign(xp.nan_to_num(lower_tri.values))
-    return (lower_tri + self.cum_to_incr()).incr_to_cum()

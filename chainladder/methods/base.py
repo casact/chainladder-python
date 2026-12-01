@@ -10,6 +10,7 @@ from chainladder.tails import TailConstant
 from chainladder.development import Development
 from chainladder.core.io import EstimatorIO
 from chainladder.core.common import Common
+from chainladder.utils.utility_functions import RandomStateMixin
 
 from typing import TYPE_CHECKING
 
@@ -155,6 +156,55 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         self.fit(X, y, sample_weight)
         return self.predict(X, sample_weight)
 
+    @staticmethod
+    def _has_process_variance(X):
+        """
+        Return whether ``X`` carries the settings for simulated process
+        variance, as a ``BootstrapODPSample`` triangle does unless it was
+        sampled with ``process_dist=None``.
+        """
+        return (
+            getattr(X, "process_dist", None) is not None
+            and getattr(X, "scale_", None) is not None
+        )
+
+    @staticmethod
+    def _draw_process_variance(X, full_triangle):
+        """
+        Draw process variance into the future cells of ``full_triangle``.
+
+        The draws use the attributes ``X`` carries, ``process_dist``,
+        ``scale_`` and ``random_state``, and the future incremental cells
+        of ``full_triangle`` beyond ``X`` as expected values.
+
+        Parameters
+        ----------
+        X : Triangle
+            The triangle the full triangle was projected from.
+        full_triangle : Triangle
+            The expected full triangle of ``X``.
+
+        Returns
+        -------
+        Triangle
+            The cumulative full triangle with process variance in every
+            future cell.
+        """
+        if X.process_dist != "gamma":
+            raise ValueError(
+                f"process_dist must be 'gamma' or None, got {X.process_dist!r}."
+            )
+        xp = full_triangle.get_array_module()
+        incr = X.cum_to_incr()
+        lower_tri = full_triangle.cum_to_incr() - incr
+        random_state = RandomStateMixin._check_random_state(
+            RandomStateMixin._process_variance_seed(X.random_state), xp
+        )
+        lower_tri.values = random_state.gamma(
+            shape=abs(lower_tri.values) / X.scale_, scale=X.scale_
+        ) * xp.sign(xp.nan_to_num(lower_tri.values))
+        return (lower_tri + incr).incr_to_cum()
+
     def _include_process_variance(self, X=None):
         """
         Add simulated process variance to an ultimate triangle.
@@ -184,18 +234,18 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         """
         if X is None:
             self.__dict__.pop("_simulated_full_triangle", None)
-            if not hasattr(self.X_, "_get_process_variance"):
+            if not self._has_process_variance(self.X_):
                 return None
             full = self.full_triangle_
-            obj = self.X_._get_process_variance(full)
+            obj = self._draw_process_variance(self.X_, full)
             self.ultimate_.values = obj.values[..., -1:]
             self._simulated_full_triangle = obj
             return obj - full
         X.__dict__.pop("_simulated_full_triangle", None)
-        if not hasattr(X, "_get_process_variance"):
+        if not self._has_process_variance(X):
             return None
         full = X.full_triangle_
-        obj = X._get_process_variance(full)
+        obj = self._draw_process_variance(X, full)
         if obj.values[..., -1:].shape != X.ultimate_.values.shape:
             # e.g. a subset of simulations: the variance draw is bound to
             # the full bootstrap, so it cannot apply here. Keep point
