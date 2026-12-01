@@ -138,25 +138,18 @@ def test_predict_subset_of_simulations_keeps_shape(raa):
     """
     Predict on a subset of simulations keeps the subset's shape.
 
-    The variance draw is bound to the full bootstrap, so it cannot
-    apply to a subset; predict() must warn and fall back to point
-    estimates with the correct shape instead of corrupting ultimate_.
+    The subset carries the sample's process variance settings, so
+    predict() draws process variance over the subset's own rows (#1703).
     """
     sims = cl.BootstrapODPSample(n_sims=2000, random_state=42).fit_transform(raa)
     model = cl.Chainladder().fit(sims)
     sub = sims.iloc[:5]
-    with pytest.warns(UserWarning, match="Process variance cannot be applied"):
-        pred = model.predict(sub)
+    pred = model.predict(sub)
     assert pred.ultimate_.shape == (5, 1, 10, 1)
     assert len(pred.ultimate_.index) == 5
-    assert pred.process_variance_ is None
-    from chainladder.methods.base import MethodBase
-
-    X_new = MethodBase.predict(model, sub)
+    assert pred.process_variance_ is not None
     assert np.allclose(
-        pred.ultimate_.values,
-        model._get_ultimate(X_new).values,
-        equal_nan=True,
+        pred.full_triangle_.values[..., -1:], pred.ultimate_.values, equal_nan=True
     )
 
 

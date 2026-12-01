@@ -215,9 +215,7 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         ``ultimate_`` instead, leaving the fitted state untouched.
         The full triangle is only built when process variance is
         present, so predicting on a plain triangle costs nothing extra.
-        When the variance draw does not match the predicted ultimate
-        (e.g. a subset of simulations), a warning is issued and the
-        ultimate is left as point estimates.
+        A subset of simulations draws its noise over its own rows.
 
         Parameters
         ----------
@@ -246,19 +244,6 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
             return None
         full = X.full_triangle_
         obj = self._draw_process_variance(X, full)
-        if obj.values[..., -1:].shape != X.ultimate_.values.shape:
-            # e.g. a subset of simulations: the variance draw is bound to
-            # the full bootstrap, so it cannot apply here. Keep point
-            # estimates with the correct shape instead of corrupting
-            # ultimate_.
-            warnings.warn(
-                "Process variance cannot be applied: the variance draw "
-                "does not match the predicted ultimate (e.g. a subset of "
-                "simulations). Falling back to point estimates.",
-                UserWarning,
-                stacklevel=2,
-            )
-            return None
         X.ultimate_.values = obj.values[..., -1:]
         X._simulated_full_triangle = obj
         return obj - full
