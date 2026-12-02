@@ -9,6 +9,7 @@ from chainladder.core.io import EstimatorIO
 from joblib import Parallel, delayed
 import numpy as np
 import pandas as pd
+import inspect
 import json
 
 
@@ -39,7 +40,12 @@ class GridSearch(BaseEstimator):
         the fitted estimator. ``GridSearch.ibnr`` returns the total of its
         ``ibnr_`` as a float, and ``GridSearch.ldf`` returns its ``ldf_``
         as a Series indexed by the starting age of each development
-        interval.
+        interval. A callable that takes two arguments, ``scorer(model, y)``,
+        also gets the ``y`` passed to ``fit``. Four built-in scorers compare
+        the ``ultimate_`` of the final step with actual ultimates in ``y``.
+        ``GridSearch.error``, ``GridSearch.absolute_error`` and
+        ``GridSearch.squared_error`` return totals as floats, and
+        ``GridSearch.error_by_origin`` returns a Series indexed by origin.
     verbose: integer
         Controls the verbosity: the higher, the more messages.
     error_score: 'raise' or numeric
@@ -269,7 +275,13 @@ class GridSearch(BaseEstimator):
         ----------
         X: Triangle-like
             Set of LDFs to which the tail will be applied.
-        y: Ignored
+        y: (optional) Triangle
+            The actual ultimates, which the built-in ``error`` scorers compare
+            with ``ultimate_``. ``y`` is passed to the ``fit`` method of the
+            estimator and to each ``scoring`` callable as ``scorer(model, y)``.
+            The built-in scorers take ``(model, y=None)``. A scorer that takes
+            only one argument, such as ``lambda model: ...``, receives only the
+            fitted model.
         fit_params: (optional) dict of string -> object
             Parameters passed to the ``fit`` method of the estimator
 
@@ -288,7 +300,7 @@ class GridSearch(BaseEstimator):
             est = clone(estimator).set_params(**item)
             model = est.fit(X, y, **fit_params)
             for score in scoring.keys():
-                item[score] = scoring[score](model)
+                item[score] = _call_scorer(scoring[score], model, y)
             return item
 
         results_ = Parallel(n_jobs=self.n_jobs)(
@@ -301,7 +313,7 @@ class GridSearch(BaseEstimator):
         return self
 
     @staticmethod
-    def ibnr(model):
+    def ibnr(model, y=None):
         """
         Score a fitted estimator by the total IBNR of its final step.
 
@@ -309,6 +321,8 @@ class GridSearch(BaseEstimator):
         ----------
         model: estimator
             A fitted estimator or ``Pipeline`` whose final step has ``ibnr_``.
+        y: None
+            Ignored. It is there so every built-in scorer takes ``(model, y)``.
 
         Returns
         -------
@@ -319,7 +333,7 @@ class GridSearch(BaseEstimator):
         return float(final.ibnr_.sum())
 
     @staticmethod
-    def ldf(model):
+    def ldf(model, y=None):
         """
         Score a fitted estimator by the ``ldf_`` of its final step.
 
@@ -327,6 +341,8 @@ class GridSearch(BaseEstimator):
         ----------
         model: estimator
             A fitted estimator or ``Pipeline`` whose final step has ``ldf_``.
+        y: None
+            Ignored. It is there so every built-in scorer takes ``(model, y)``.
 
         Returns
         -------
@@ -338,6 +354,115 @@ class GridSearch(BaseEstimator):
         ldf = final.ldf_
         ages = [int(str(interval).split("-")[0]) for interval in ldf.development]
         return pd.Series(ldf.values[0, 0, 0], index=ages)
+
+    @staticmethod
+    def error(model, y=None):
+        """
+        Score a fitted estimator by the total error of its ultimates.
+
+        The error of a cell is the ``ultimate_`` of the final step minus the
+        actual ultimate in ``y``, so a positive score means the estimator
+        projects too high. Pass ``y`` to ``GridSearch.fit``. This scorer works
+        on a triangle with more than one index.
+
+        Parameters
+        ----------
+        model: estimator
+            A fitted estimator or ``Pipeline`` whose final step has
+            ``ultimate_``.
+        y: Triangle
+            The actual ultimates, with the same index, columns and origins as
+            ``ultimate_`` and one development column.
+
+        Returns
+        -------
+        float
+            The sum of the error over every cell. Cells where ``ultimate_`` or
+            ``y`` is missing count as zero.
+        """
+        return float(_total(_ultimate_error(model, y, "error")))
+
+    @staticmethod
+    def absolute_error(model, y=None):
+        """
+        Score a fitted estimator by the total absolute error of its ultimates.
+
+        The error of a cell is the ``ultimate_`` of the final step minus the
+        actual ultimate in ``y``. Pass ``y`` to ``GridSearch.fit``. This scorer
+        works on a triangle with more than one index.
+
+        Parameters
+        ----------
+        model: estimator
+            A fitted estimator or ``Pipeline`` whose final step has
+            ``ultimate_``.
+        y: Triangle
+            The actual ultimates, with the same index, columns and origins as
+            ``ultimate_`` and one development column.
+
+        Returns
+        -------
+        float
+            The sum of the absolute error over every cell. Cells where
+            ``ultimate_`` or ``y`` is missing count as zero.
+        """
+        return float(_total(abs(_ultimate_error(model, y, "absolute_error"))))
+
+    @staticmethod
+    def squared_error(model, y=None):
+        """
+        Score a fitted estimator by the total squared error of its ultimates.
+
+        The error of a cell is the ``ultimate_`` of the final step minus the
+        actual ultimate in ``y``. Pass ``y`` to ``GridSearch.fit``. This scorer
+        works on a triangle with more than one index.
+
+        Parameters
+        ----------
+        model: estimator
+            A fitted estimator or ``Pipeline`` whose final step has
+            ``ultimate_``.
+        y: Triangle
+            The actual ultimates, with the same index, columns and origins as
+            ``ultimate_`` and one development column.
+
+        Returns
+        -------
+        float
+            The sum of the squared error over every cell. Cells where
+            ``ultimate_`` or ``y`` is missing count as zero.
+        """
+        return float(_total(_ultimate_error(model, y, "squared_error") ** 2))
+
+    @staticmethod
+    def error_by_origin(model, y=None):
+        """
+        Score a fitted estimator by the error of its ultimates for each origin.
+
+        The error of a cell is the ``ultimate_`` of the final step minus the
+        actual ultimate in ``y``. Pass ``y`` to ``GridSearch.fit``. This scorer
+        works on a triangle with more than one index and adds up the error of
+        every index and column for each origin.
+
+        Parameters
+        ----------
+        model: estimator
+            A fitted estimator or ``Pipeline`` whose final step has
+            ``ultimate_``.
+        y: Triangle
+            The actual ultimates, with the same index, columns and origins as
+            ``ultimate_`` and one development column.
+
+        Returns
+        -------
+        Series
+            The error of each origin, indexed by origin. Cells where
+            ``ultimate_`` or ``y`` is missing count as zero.
+        """
+        error = _ultimate_error(model, y, "error_by_origin")
+        by_origin = error.sum(axis=0, keepdims=True).sum(axis=1, keepdims=True)
+        values = np.nan_to_num(np.asarray(by_origin.values, dtype=float))
+        return pd.Series(values[0, 0, :, 0], index=error.origin)
 
     @staticmethod
     def leave_one_out_grid(X, step="dev"):
@@ -684,3 +809,70 @@ class Pipeline(PipelineSL, EstimatorIO):
             }
             for item in self.steps
         ])
+
+
+def _call_scorer(scorer, model, y):
+    """Call ``scorer(model, y)``, or ``scorer(model)`` when it takes one argument."""
+    try:
+        params = list(inspect.signature(scorer).parameters.values())
+    except (TypeError, ValueError):
+        return scorer(model, y)
+    positional = (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    )
+    if len([p for p in params if p.kind in positional]) >= 2 or any(
+        p.kind == inspect.Parameter.VAR_POSITIONAL for p in params
+    ):
+        return scorer(model, y)
+    if any(
+        p.kind == inspect.Parameter.VAR_KEYWORD
+        or (p.kind == inspect.Parameter.KEYWORD_ONLY and p.name == "y")
+        for p in params
+    ):
+        return scorer(model, y=y)
+    return scorer(model)
+
+
+def _ultimate_error(model, y, name):
+    """
+    Return the ``ultimate_`` of the final step minus ``y`` as a Triangle.
+
+    The Triangle keeps the index, columns and origins of ``ultimate_``. A cell
+    is missing where ``ultimate_`` or ``y`` is missing, so it adds nothing to
+    a sum. Triangle subtraction would treat a missing actual as zero, so the
+    values are subtracted as arrays.
+    """
+    if y is None:
+        raise ValueError(
+            f"GridSearch.{name} compares ultimate_ with actual ultimates. "
+            "Pass them as y to GridSearch.fit."
+        )
+    final = model.steps[-1][1] if isinstance(model, PipelineSL) else model
+    ultimate = final.ultimate_
+    if y.shape != ultimate.shape:
+        raise ValueError(
+            f"GridSearch.{name} needs y with the shape of ultimate_, "
+            f"{ultimate.shape}, but y has shape {y.shape}."
+        )
+    if (
+        not ultimate.origin.equals(y.origin)
+        or not ultimate.index.equals(y.index)
+        or list(ultimate.columns) != list(y.columns)
+    ):
+        raise ValueError(
+            f"GridSearch.{name} needs y with the index, columns and origins "
+            "of ultimate_."
+        )
+    error = ultimate.set_backend("numpy")
+    predicted = np.asarray(error.values, dtype=float)
+    actual = np.asarray(y.set_backend("numpy").values, dtype=float)
+    error.values = predicted - actual
+    return error
+
+
+def _total(triangle):
+    """Add up every cell of a Triangle, counting missing cells as zero."""
+    total = triangle.sum(axis=0, keepdims=True).sum(axis=1, keepdims=True)
+    total = total.sum(axis=2, keepdims=True).sum(axis=3, keepdims=True)
+    return np.nan_to_num(np.asarray(total.values, dtype=float))[0, 0, 0, 0]
