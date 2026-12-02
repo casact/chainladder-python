@@ -69,9 +69,7 @@ def test_pandas_methods_are_defined_on_classes():
     assert set(AGGREGATIONS) <= TriangleGroupBy.__dict__.keys()
 
 
-@pytest.mark.parametrize(
-    "method", [name for name in AGGREGATIONS + ["diff"] if name != "quantile"]
-)
+@pytest.mark.parametrize("method", AGGREGATIONS + ["diff"])
 def test_triangle_aggregation_dispatch(raa, monkeypatch, method):
     """
     Delegate each Triangle method to ``_triangle_aggregate`` unchanged.
@@ -82,24 +80,15 @@ def test_triangle_aggregation_dispatch(raa, monkeypatch, method):
     aggregate = Mock()
     monkeypatch.setattr(triangle_pandas, "_triangle_aggregate", aggregate)
 
-    result = getattr(raa, method)("origin", "arg", keepdims=True, auto_sparse=False)
+    args = [0.25, "origin", "arg"] if method == "quantile" else ["origin", "arg"]
+    result = getattr(raa, method)(*args, keepdims=True, auto_sparse=False)
 
     backend_method = method if method == "diff" else "nan" + method
-    aggregate.assert_called_once_with(
-        raa, backend_method, "origin", "arg", keepdims=True, auto_sparse=False
+    backend_args = (
+        ["origin", 0.25, "arg"] if method == "quantile" else ["origin", "arg"]
     )
-    assert result is aggregate.return_value
-
-
-def test_triangle_quantile_dispatch(raa, monkeypatch):
-    """Pass ``q`` ahead of the axis to ``_triangle_aggregate``, as pandas orders it."""
-    aggregate = Mock()
-    monkeypatch.setattr(triangle_pandas, "_triangle_aggregate", aggregate)
-
-    result = raa.quantile(0.25, "origin", "arg", keepdims=True, auto_sparse=False)
-
     aggregate.assert_called_once_with(
-        raa, "nanquantile", "origin", 0.25, "arg", keepdims=True, auto_sparse=False
+        raa, backend_method, *backend_args, keepdims=True, auto_sparse=False
     )
     assert result is aggregate.return_value
 
@@ -194,7 +183,7 @@ def test_quantile_defaults_to_the_median(clrd):
     triangle = clrd.iloc[13:15, :2, :5, :5]
 
     result = triangle.quantile(axis="index", keepdims=True)
-    expected = triangle.quantile(q=0.5, axis="index", keepdims=True)
+    expected = triangle.median(axis="index", keepdims=True)
 
     np.testing.assert_allclose(
         result.set_backend("numpy").values,
