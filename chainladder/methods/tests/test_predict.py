@@ -554,3 +554,18 @@ def test_fit_raises_when_pattern_too_short(raa):
     X = cl.Development().fit(prior).transform(current)
     with pytest.raises(ValueError, match="exceed those available in model"):
         cl.Chainladder().fit(X)
+
+
+def test_full_triangle_keeps_the_simulated_path(genins):
+    """
+    full_triangle_ after a bootstrap fit is the path fit simulated (#1667).
+
+    Every future cell carries process variance, as in Shapland and Leong,
+    and predict on the fitted triangles returns the same path.
+    """
+    sims = cl.BootstrapODPSample(n_sims=50, random_state=42).fit_transform(genins)
+    model = cl.Chainladder().fit(sims)
+    full = model.full_triangle_
+    assert np.allclose(full.values[0, 0, -1, 1:4].round(), [1231064, 2056950, 2844350])
+    assert np.allclose(full.values[..., -1:], model.ultimate_.values)
+    assert full.equals(model.predict(sims).full_triangle_)

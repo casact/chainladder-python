@@ -303,3 +303,155 @@ def test_compare_results_rejects_duplicate_labels(loo_search):
         loo_search.compare_results(
             "base", result_labels=lambda value: pd.Series({"x": 1}, name="same")
         )
+
+
+def test_gridsearch_passes_y_to_two_argument_scorers(raa):
+    # A copy of raa keeps y a different object from X.
+    actual = raa.copy()
+    seen = []
+
+    def with_y(model, y):
+        seen.append(y)
+        return float(np.nansum(model.named_steps.model.full_triangle_.values))
+
+    def without_y(model):
+        return float(model.named_steps.model.ibnr_.sum())
+
+    grid = cl.GridSearch(
+        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
+        {"dev__n_periods": [-1]},
+        scoring={
+            "with_y": with_y,
+            "without_y": without_y,
+            "lambda": lambda model: float(model.named_steps.model.ibnr_.sum()),
+            "ibnr": cl.GridSearch.ibnr,
+        },
+    ).fit(raa, y=actual)
+    assert seen[0] is actual
+    row = grid.results_.iloc[0]
+    assert row["without_y"] == row["lambda"] == row["ibnr"]
+
+
+def test_gridsearch_passes_y_to_scorers_with_y_none(raa):
+    # A copy of raa keeps y a different object from X.
+    actual = raa.copy()
+
+    def keyword_only(model, *, y=None):
+        return y is actual
+
+    def var_keyword(model, **kwargs):
+        return kwargs["y"] is actual
+
+    def var_positional(*args):
+        return args[1] is actual
+
+    # A scorer whose signature cannot be read gets y as well.
+    class NoSignature:
+        __signature__ = property(lambda self: (_ for _ in ()).throw(ValueError()))
+
+        def __call__(self, model, y):
+            return y is actual
+
+    grid = cl.GridSearch(
+        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
+        {"dev__n_periods": [-1]},
+        scoring={
+            "default": lambda model, y=None: y is actual,
+            "keyword_only": keyword_only,
+            "var_keyword": var_keyword,
+            "var_positional": var_positional,
+            "no_signature": NoSignature(),
+        },
+    ).fit(raa, y=actual)
+    assert grid.results_.iloc[0][
+        ["default", "keyword_only", "var_keyword", "var_positional", "no_signature"]
+    ].all()
+
+
+def test_builtin_scorers_ignore_y(raa):
+    model = cl.Pipeline(
+        steps=[("dev", cl.Development()), ("model", cl.Chainladder())]
+    ).fit(raa)
+    assert cl.GridSearch.ibnr(model, raa) == cl.GridSearch.ibnr(model)
+    assert cl.GridSearch.ldf(model, raa).equals(cl.GridSearch.ldf(model))
+
+
+def _ultimate_search(scoring):
+    return cl.GridSearch(
+        cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())]),
+        {"dev__n_periods": [-1]},
+        scoring=scoring,
+    )
+
+
+ULTIMATE_SCORERS = {
+    "error": cl.GridSearch.error,
+    "absolute_error": cl.GridSearch.absolute_error,
+    "squared_error": cl.GridSearch.squared_error,
+    "error_by_origin": cl.GridSearch.error_by_origin,
+}
+
+
+def test_ultimate_error_scorers_take_ultimate_minus_actual(raa):
+    ultimate = cl.Chainladder().fit(raa).ultimate_
+    row = _ultimate_search(ULTIMATE_SCORERS).fit(raa, y=ultimate - 10).results_.iloc[0]
+    assert row["error"] == pytest.approx(100)
+    assert row["absolute_error"] == pytest.approx(100)
+    assert row["squared_error"] == pytest.approx(1000)
+    assert row["error_by_origin"].index.equals(ultimate.origin)
+    assert np.allclose(row["error_by_origin"].to_numpy(), 10)
+
+    row = _ultimate_search(ULTIMATE_SCORERS).fit(raa, y=ultimate + 5).results_.iloc[0]
+    assert row["error"] == pytest.approx(-50)
+    assert row["absolute_error"] == pytest.approx(50)
+    assert row["squared_error"] == pytest.approx(250)
+
+
+def test_ultimate_error_scorers_skip_missing_actuals(raa):
+    actual = cl.Chainladder().fit(raa).ultimate_ - 10
+    values = np.array(actual.values, dtype=float)
+    values[0, 0, 0, 0] = np.nan
+    actual.values = values
+    row = _ultimate_search(ULTIMATE_SCORERS).fit(raa, y=actual).results_.iloc[0]
+    assert row["error"] == pytest.approx(90)
+    assert row["error_by_origin"].iloc[0] == 0
+
+
+def test_ultimate_error_scorers_work_with_more_than_one_index(clrd):
+    paid = clrd["CumPaidLoss"].groupby("LOB").sum()
+    ultimate = cl.Chainladder().fit(paid).ultimate_
+    cells = np.isfinite(ultimate.values).sum()
+    row = _ultimate_search(ULTIMATE_SCORERS).fit(paid, y=ultimate - 1).results_.iloc[0]
+    assert paid.shape[0] == 6
+    assert row["error"] == pytest.approx(cells)
+    assert row["squared_error"] == pytest.approx(cells)
+    assert row["error_by_origin"].sum() == pytest.approx(cells)
+
+
+@pytest.mark.parametrize("name", list(ULTIMATE_SCORERS))
+def test_ultimate_error_scorers_need_y(raa, name):
+    with pytest.raises(ValueError, match="Pass them as y"):
+        _ultimate_search({name: ULTIMATE_SCORERS[name]}).fit(raa)
+
+
+def test_ultimate_error_scorers_reject_y_that_does_not_match(raa, genins):
+    search = _ultimate_search({"error": cl.GridSearch.error})
+    with pytest.raises(ValueError, match="shape of ultimate_"):
+        search.fit(raa, y=raa)
+    other_origins = cl.Chainladder().fit(genins).ultimate_
+    assert other_origins.shape == (1, 1, 10, 1)
+    with pytest.raises(ValueError, match="index, columns and origins"):
+        search.fit(raa, y=other_origins)
+
+
+def test_ultimate_error_keeps_the_triangle(clrd):
+    from chainladder.workflow.gridsearch import _ultimate_error
+
+    paid = clrd["CumPaidLoss"].groupby("LOB").sum()
+    model = cl.Chainladder().fit(paid)
+    error = _ultimate_error(model, model.ultimate_ - 1, "error")
+    assert isinstance(error, cl.Triangle)
+    assert error.index.equals(model.ultimate_.index)
+    assert list(error.columns) == list(model.ultimate_.columns)
+    assert error.origin.equals(model.ultimate_.origin)
+    assert np.allclose(error.values[np.isfinite(error.values)], 1)
