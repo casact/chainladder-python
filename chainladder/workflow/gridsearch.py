@@ -317,6 +317,8 @@ class GridSearch(BaseEstimator):
         """
         Score a fitted estimator by the total IBNR of its final step.
 
+        This scorer works on a triangle with more than one index.
+
         Parameters
         ----------
         model: estimator
@@ -327,15 +329,18 @@ class GridSearch(BaseEstimator):
         Returns
         -------
         float
-            The sum of ``ibnr_`` over every cell.
+            The sum of ``ibnr_`` over every cell. Missing cells count as zero.
         """
         final = model.steps[-1][1] if isinstance(model, PipelineSL) else model
-        return float(final.ibnr_.sum())
+        return float(_total(final.ibnr_))
 
     @staticmethod
     def ldf(model, y=None):
         """
         Score a fitted estimator by the ``ldf_`` of its final step.
+
+        This scorer reads only the first index and column. On a triangle with
+        more than one index, the other indexes are left out of the score.
 
         Parameters
         ----------

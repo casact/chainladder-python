@@ -428,6 +428,29 @@ def test_ultimate_error_scorers_work_with_more_than_one_index(clrd):
     assert row["error_by_origin"].sum() == pytest.approx(cells)
 
 
+def test_ibnr_scorer_works_with_more_than_one_index(clrd):
+    paid = clrd["CumPaidLoss"].groupby("LOB").sum()
+    pipe = cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())])
+    ibnr = pipe.fit(paid).named_steps.model.ibnr_
+    expected = float(np.nansum(ibnr.set_backend("numpy").values))
+    assert paid.shape[0] == 6
+    assert cl.GridSearch.ibnr(pipe.fit(paid)) == pytest.approx(expected)
+    row = (
+        cl
+        .GridSearch(pipe, {"dev__n_periods": [-1]}, scoring=cl.GridSearch.ibnr)
+        .fit(paid)
+        .results_.iloc[0]
+    )
+    assert row["score"] == pytest.approx(expected)
+
+
+def test_ibnr_scorer_of_a_single_index_is_unchanged(raa):
+    pipe = cl.Pipeline(steps=[("dev", cl.Development()), ("model", cl.Chainladder())])
+    model = pipe.fit(raa)
+    ibnr = model.named_steps.model.ibnr_
+    assert cl.GridSearch.ibnr(model) == pytest.approx(float(ibnr.sum()))
+
+
 @pytest.mark.parametrize("name", list(ULTIMATE_SCORERS))
 def test_ultimate_error_scorers_need_y(raa, name):
     with pytest.raises(ValueError, match="Pass them as y"):
