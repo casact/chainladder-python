@@ -157,7 +157,7 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         return self.predict(X, sample_weight)
 
     @staticmethod
-    def _has_process_variance(X):
+    def _has_process_variance(X: Triangle) -> bool:
         """
         Return whether ``X`` carries the settings for simulated process
         variance, as a ``BootstrapODPSample`` triangle does unless it was
@@ -169,7 +169,7 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         )
 
     @staticmethod
-    def _draw_process_variance(X, full_triangle):
+    def _draw_process_variance(X: Triangle, full_triangle: Triangle) -> Triangle:
         """
         Draw process variance into the future cells of ``full_triangle``.
 
