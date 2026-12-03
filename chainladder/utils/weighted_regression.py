@@ -131,7 +131,7 @@ class WeightedRegression(BaseEstimator):
                 xp.array([exponent_map[a] for a in average_[0, 0, 0]]) * (y * 0 + 1)
             )
             self.exponent_ = exponent
-            w = num_to_nan(w / (x**exponent))
+            w = num_to_nan(w / (xp.abs(x) ** exponent))
             denominator = num_to_nan(xp.nansum((y * 0 + 1) * w * x * x, axis))
             reg_coef = num_to_nan(xp.nansum(w * x * y, axis)) / denominator
 
