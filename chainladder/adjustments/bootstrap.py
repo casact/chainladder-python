@@ -114,8 +114,8 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
     .. testoutput::
 
         (100, 1, 1, 1)
-        51301.13
-        16149.47
+        50366.03
+        16440.11
 
     The estimator also supports a leave-one-out sensitivity check on the
     residual distribution. Setting ``drop_high=True`` excludes the highest

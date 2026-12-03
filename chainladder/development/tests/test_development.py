@@ -1157,14 +1157,19 @@ def test_loglinear_sigma_skips_zero_sigmas(clrd):
     assert np.isclose(mack[2], 14.9781, atol=1e-4)
     assert np.isnan(mack[3:]).all()
 
-    # Five positive sigmas (24-36 to 72-84) and two zeros (84-96, 96-108):
-    # the 12-24 and 108-120 fills come from the five positive sigmas only.
-    buckeye = cl.Development().fit(tri.loc["Buckeye Ins Grp", "othliab"])
-    sigma = buckeye.sigma_.set_backend("numpy").values.ravel()
+    # raa with the age 12 and age 96 columns deleted has five positive sigmas
+    # (24-36 to 72-84), zeros at 12-24, 84-96 and 96-108 and one link ratio at
+    # 108-120. The four fills come from the five positive sigmas only.
+    gaps = cl.load_sample("raa").set_backend("numpy")
+    gaps.values[..., [0, 7]] = np.nan
+    sigma = cl.Development().fit(gaps).sigma_.set_backend("numpy").values.ravel()
     period = np.arange(1, sigma.size + 1)
     slope, intercept = np.polyfit(period[1:6], np.log(sigma[1:6]), 1)
     assert np.isclose(sigma[8], np.exp(intercept + slope * period[8]))
     assert np.isclose(sigma[0], np.exp(intercept + slope * period[0]))
+    assert np.allclose(
+        sigma[[0, 6, 7, 8]], [47.9184, 3.9030, 2.5697, 1.6918], atol=1e-4
+    )
 
 
 def test_loglinear_sigma_tail_capped_at_last_sigma(clrd):
