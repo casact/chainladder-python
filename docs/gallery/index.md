@@ -603,10 +603,10 @@ alt: Bar chart of the 2008 diagonal projection error for State Farm commercial a
 :columns: 4
 :link: plot_scenario_sensitivity
 :link-type: doc
-**Scenario Sensitivity of Reserve Decisions**
+**Scenario Testing for Reserving Assumptions**
 ```{image} ../images/plot_scenario_sensitivity.png
 ---
-alt: Bar charts of unpaid, prior period development and current year loss ratio for commercial auto and other liability under four development and tail scenarios
+alt: Bar charts of unpaid, current year loss ratio and prior period development for commercial auto and other liability under four development and tail scenarios
 ---
 ```
 +++
