@@ -87,6 +87,30 @@ def test_mack_malformed(raa):
     assert x.process_risk_.iloc[:, :, :-1].equals(y.process_risk_)
 
 
+@pytest.mark.parametrize("average", ["volume", "simple", "regression"])
+def test_mack_std_err_scales_for_negative_triangle(raa, average):
+    def fit(triangle):
+        developed = cl.Development(average=average).fit_transform(triangle)
+        return cl.MackChainladder().fit(developed)
+
+    original = fit(raa)
+    for scale in (-1, 0.5):
+        scaled = fit(raa * scale)
+        for attr in (
+            "mack_std_err_",
+            "parameter_risk_",
+            "process_risk_",
+            "full_std_err_",
+        ):
+            # Factor errors are dimensionless. The other risks are in loss units.
+            multiplier = 1 if attr == "full_std_err_" else abs(scale)
+            np.testing.assert_allclose(
+                getattr(scaled, attr).set_backend("numpy").values,
+                getattr(original, attr).set_backend("numpy").values * multiplier,
+                err_msg=f"{attr} with {average=} and {scale=}",
+            )
+
+
 def test_multi_triangle_mack(clrd: Triangle, atol: float) -> None:
     """
     Tests that applying MackChainladder on a multi-triangle returns the same

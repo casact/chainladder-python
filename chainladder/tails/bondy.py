@@ -162,8 +162,27 @@ class TailBondy(TailBase):
         b_optimized = []
         initial = xp.where(obj.ddims == earliest_age)[0][0] if earliest_age else 0
         for num in range(len(obj.columns)):
-            b0 = (xp.ones(obj.shape[0]) * 0.5)[:, None]
+            b0 = (xp.ones(obj.ldf_.shape[0]) * 0.5)[:, None]
             data = xp.log(obj.ldf_.values[:, num, 0, initial:])
+            non_finite = ~xp.isfinite(data)
+            if xp.any(non_finite):
+                fit_ages = obj.ldf_.development.iloc[initial:][
+                    xp.any(non_finite, axis=0)
+                ]
+                ages = ", ".join(str(age) for age in fit_ages)
+                labels = obj.index.set_index(obj.key_labels).index
+                failing = labels[xp.any(non_finite, axis=1)]
+                shown = failing[:5]
+                segments = ", ".join(repr(label) for label in shown)
+                if len(failing) > len(shown):
+                    segments += f", and {len(failing) - len(shown)} more"
+                raise ValueError(
+                    "TailBondy cannot fit: no finite development factor at "
+                    f"age(s) {ages} for column {obj.columns[num]!r} in "
+                    f"segment(s) {segments}. "
+                    "The development pattern has a NaN or infinite factor "
+                    "there; check the fitted ldf_ before fitting a tail."
+                )
             b0 = xp.concatenate((b0, data[..., 0:1]), axis=1)
             b_optimized.append(
                 least_squares(
@@ -191,7 +210,7 @@ class TailBondy(TailBase):
             (fitted, fitted[..., -1:] ** (self.b_ / (1 - self.b_))), axis=-1
         )
         fitted = xp.repeat(fitted, self.ldf_.shape[2], axis=2)
-        rows = X.index.set_index(X.key_labels).index
+        rows = self.ldf_.index.set_index(self.ldf_.key_labels).index
         self.b_ = pd.DataFrame(
             self.b_[..., 0, 0], index=rows, columns=X.columns.to_list()
         )

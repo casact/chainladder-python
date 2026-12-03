@@ -9,6 +9,11 @@ import numpy as np
 import pandas as pd
 
 from sklearn.base import BaseEstimator
+from chainladder.tails import TailConstant
+from chainladder.development import Development
+from chainladder.core.io import EstimatorIO
+from chainladder.core.common import Common
+from chainladder.utils.utility_functions import RandomStateMixin
 
 from chainladder.core.common import Common
 from chainladder.core.io import EstimatorIO
@@ -26,8 +31,12 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         obj = X.copy()
         if "ldf_" not in obj:
             obj = Development().fit_transform(obj)
-        if len(obj.ddims) - len(obj.ldf_.ddims) == 1:
+        shortage = obj.shape[3] - obj.ldf_.shape[3]
+        if shortage == 1:
             obj = TailConstant().fit_transform(obj)
+        elif shortage > 1:
+            # Match the error predict gives for a pattern that stops early.
+            raise ValueError("X has ages that exceed those available in model.")
         return obj.val_to_dev()
 
     def _align_cdf(self, X, sample_weight=None):
@@ -153,15 +162,97 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         self.fit(X, y, sample_weight)
         return self.predict(X, sample_weight)
 
-    def _include_process_variance(self):
-        if hasattr(self.X_, "_get_process_variance"):
+    @staticmethod
+    def _has_process_variance(X: Triangle) -> bool:
+        """
+        Return whether ``X`` carries the settings for simulated process
+        variance, as a ``BootstrapODPSample`` triangle does unless it was
+        sampled with ``process_dist=None``.
+        """
+        return (
+            getattr(X, "process_dist", None) is not None
+            and getattr(X, "scale_", None) is not None
+        )
+
+    @staticmethod
+    def _draw_process_variance(X: Triangle, full_triangle: Triangle) -> Triangle:
+        """
+        Draw process variance into the future cells of ``full_triangle``.
+
+        The draws use the attributes ``X`` carries, ``process_dist``,
+        ``scale_`` and ``random_state``, and the future incremental cells
+        of ``full_triangle`` beyond ``X`` as expected values.
+
+        Parameters
+        ----------
+        X : Triangle
+            The triangle the full triangle was projected from.
+        full_triangle : Triangle
+            The expected full triangle of ``X``.
+
+        Returns
+        -------
+        Triangle
+            The cumulative full triangle with process variance in every
+            future cell.
+        """
+        if X.process_dist != "gamma":
+            raise ValueError(
+                f"process_dist must be 'gamma' or None, got {X.process_dist!r}."
+            )
+        xp = full_triangle.get_array_module()
+        incr = X.cum_to_incr()
+        lower_tri = full_triangle.cum_to_incr() - incr
+        random_state = RandomStateMixin._check_random_state(
+            RandomStateMixin._process_variance_seed(X.random_state), xp
+        )
+        lower_tri.values = random_state.gamma(
+            shape=abs(lower_tri.values) / X.scale_, scale=X.scale_
+        ) * xp.sign(xp.nan_to_num(lower_tri.values))
+        return (lower_tri + incr).incr_to_cum()
+
+    def _include_process_variance(self, X=None):
+        """
+        Add simulated process variance to an ultimate triangle.
+
+        With no argument this rewrites ``self.ultimate_`` from the
+        triangle the model was fit on (the ``fit()`` path). Pass the
+        predicted triangle from ``predict()`` to rewrite its
+        ``ultimate_`` instead, leaving the fitted state untouched.
+        The full triangle is only built when process variance is
+        present, so predicting on a plain triangle costs nothing extra.
+        A subset of simulations draws its noise over its own rows.
+
+        Parameters
+        ----------
+        X : Triangle, optional
+            Triangle whose ultimate should carry the simulated process
+            variance. Defaults to the triangle the model was fit on.
+
+        Returns
+        -------
+        Triangle or None
+            The process variance triangle (the simulated noise added to
+            the ultimate), or ``None`` when the triangle carries no
+            simulated process variance.
+        """
+        if X is None:
+            self.__dict__.pop("_simulated_full_triangle", None)
+            if not self._has_process_variance(self.X_):
+                return None
             full = self.full_triangle_
-            obj = self.X_._get_process_variance(full)
+            obj = self._draw_process_variance(self.X_, full)
             self.ultimate_.values = obj.values[..., -1:]
-            process_var = obj - full
-        else:
-            process_var = None
-        return process_var
+            self._simulated_full_triangle = obj
+            return obj - full
+        X.__dict__.pop("_simulated_full_triangle", None)
+        if not self._has_process_variance(X):
+            return None
+        full = X.full_triangle_
+        obj = self._draw_process_variance(X, full)
+        X.ultimate_.values = obj.values[..., -1:]
+        X._simulated_full_triangle = obj
+        return obj - full
 
     @staticmethod
     def validate_ldf(X: Triangle, ldf: Triangle) -> None:

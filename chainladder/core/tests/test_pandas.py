@@ -80,11 +80,15 @@ def test_triangle_aggregation_dispatch(raa, monkeypatch, method):
     aggregate = Mock()
     monkeypatch.setattr(triangle_pandas, "_triangle_aggregate", aggregate)
 
-    result = getattr(raa, method)("origin", "arg", keepdims=True, auto_sparse=False)
+    args = [0.25, "origin", "arg"] if method == "quantile" else ["origin", "arg"]
+    result = getattr(raa, method)(*args, keepdims=True, auto_sparse=False)
 
     backend_method = method if method == "diff" else "nan" + method
+    backend_args = (
+        ["origin", 0.25, "arg"] if method == "quantile" else ["origin", "arg"]
+    )
     aggregate.assert_called_once_with(
-        raa, backend_method, "origin", "arg", keepdims=True, auto_sparse=False
+        raa, backend_method, *backend_args, keepdims=True, auto_sparse=False
     )
     assert result is aggregate.return_value
 
@@ -159,6 +163,33 @@ def test_triangle_aggregation_values(clrd, method, axis):
         result.set_backend("numpy").values, expected, equal_nan=True
     )
     assert triangle.equals(before)
+
+
+def test_quantile_takes_q_as_first_positional_argument(clrd):
+    triangle = clrd.iloc[13:15, :2, :5, :5]
+    expected = triangle.quantile(q=0.5, axis="index", keepdims=True)
+
+    result = triangle.quantile(0.5, axis="index", keepdims=True)
+
+    assert result.shape == expected.shape
+    np.testing.assert_allclose(
+        result.set_backend("numpy").values,
+        expected.set_backend("numpy").values,
+        equal_nan=True,
+    )
+
+
+def test_quantile_defaults_to_the_median(clrd):
+    triangle = clrd.iloc[13:15, :2, :5, :5]
+
+    result = triangle.quantile(axis="index", keepdims=True)
+    expected = triangle.median(axis="index", keepdims=True)
+
+    np.testing.assert_allclose(
+        result.set_backend("numpy").values,
+        expected.set_backend("numpy").values,
+        equal_nan=True,
+    )
 
 
 @pytest.mark.parametrize("axis", range(4))

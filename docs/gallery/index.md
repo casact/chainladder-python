@@ -41,6 +41,10 @@
    plot_voting_chainladder
    plot_loss_development
    plot_valuation_correlation
+   plot_paired_bootstrap
+   plot_leave_one_out
+   plot_next_diagonal_backtest
+   plot_scenario_sensitivity
 
 ```
 
@@ -547,6 +551,62 @@ alt: Loss Development Patterns
 ```{image} ../images/plot_valuation_correlation.png
 ---
 alt: Share of prism claim samples flagged by the per-diagonal and total tests at three grains
+---
+```
++++
+{bdg-warning}`medium`
+:::
+
+:::{grid-item-card} 
+:columns: 4
+:link: plot_paired_bootstrap
+:link-type: doc
+**Comparing Tail Estimators on Shared Bootstrap Draws**
+```{image} ../images/plot_paired_bootstrap.png
+---
+alt: Histograms of TailBondy minus TailCurve total IBNR, narrow for shared bootstrap draws and wide for independent draws
+---
+```
++++
+{bdg-warning}`medium`
+:::
+
+:::{grid-item-card} 
+:columns: 4
+:link: plot_leave_one_out
+:link-type: doc
+**Sensitivity of Reserves to Individual Link Ratios**
+```{image} ../images/plot_leave_one_out.png
+---
+alt: Change in total IBNR on raa and genins when each link ratio is dropped in turn
+---
+```
++++
+{bdg-warning}`medium`
+:::
+
+:::{grid-item-card} 
+:columns: 4
+:link: plot_next_diagonal_backtest
+:link-type: doc
+**Backtesting Two Development Patterns on the Next Diagonal**
+```{image} ../images/plot_next_diagonal_backtest.png
+---
+alt: Bar chart of the 2008 diagonal projection error for State Farm commercial auto, where the latest 3 diagonals miss by less than all diagonals on both incurred and paid
+---
+```
++++
+{bdg-warning}`medium`
+:::
+
+:::{grid-item-card} 
+:columns: 4
+:link: plot_scenario_sensitivity
+:link-type: doc
+**Scenario Testing for Reserving Assumptions**
+```{image} ../images/plot_scenario_sensitivity.png
+---
+alt: Bar charts of unpaid, current year loss ratio and prior period development for commercial auto and other liability under four development and tail scenarios
 ---
 ```
 +++

@@ -218,12 +218,23 @@ class Common:
 
     @property
     def full_triangle_(self):
+        """
+        The triangle completed to ultimate.
+
+        After a fit on simulated triangles from ``BootstrapODPSample``, or a
+        predict on them, this is the simulated path, with process variance in
+        every future cell. Its last column equals ``ultimate_``. Otherwise each
+        future cell follows the expected development pattern.
+        """
         if not hasattr(self, "ultimate_"):
             raise AttributeError(
                 "'"
                 + self.__class__.__name__
                 + "' object has no attribute 'full_triangle_'"
             )
+
+        if "_simulated_full_triangle" in self.__dict__:
+            return self._simulated_full_triangle.copy()
 
         if hasattr(self, "X_"):
             X = self.X_
@@ -435,3 +446,22 @@ class Common:
         if axis == 2:
             arr = arr[None, None, :, None]
         return arr
+
+    def _assumption_values(self, value, X: TriangleLike | None, axis: int = 3) -> list:
+        """
+        Return the individual values of an assumption that can be checked.
+
+        A scalar gives itself and a list, tuple, set or array gives its
+        elements. A dict or callable gives the values it resolves to against
+        ``X`` along ``axis``, or nothing when ``X`` is ``None``.
+        """
+        if isinstance(value, dict) or callable(value):
+            if X is None:
+                return []
+            values = self._validate_assumption(X, value, axis=axis).flatten()
+        elif isinstance(value, (list, tuple, set, np.ndarray)):
+            values = np.asarray(list(value) if isinstance(value, set) else value)
+            values = values.flatten()
+        else:
+            return [value]
+        return [v.item() if isinstance(v, np.generic) else v for v in values]

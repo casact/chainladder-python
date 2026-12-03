@@ -165,10 +165,14 @@ class TrianglePandas(_TrianglePandasBase):
         return _triangle_aggregate(self, "nancumsum", axis, *args, **kwargs)
 
     def quantile(
-        self, axis: str | int | None = None, *args: Any, **kwargs: Any
+        self,
+        q: float = 0.5,
+        axis: str | int | None = None,
+        *args: Any,
+        **kwargs: Any,
     ) -> Triangle:
         """Refer to pandas for ``quantile`` functionality."""
-        return _triangle_aggregate(self, "nanquantile", axis, *args, **kwargs)
+        return _triangle_aggregate(self, "nanquantile", axis, q, *args, **kwargs)
 
     def diff(
         self, axis: str | int | None = None, *args: Any, **kwargs: Any
@@ -681,12 +685,12 @@ class TrianglePandas(_TrianglePandasBase):
         # Case when triangle has multiple development periods, e.g., not latest diagonal or ultimate.
         if obj.shape[-1] != 1:
             # Flag the development periods that have data.
-            ddim = list((xp.nansum(obj.values[0, 0, :], -2) != 0).astype("int"))
-            ddim = obj.development[pd.Series(ddim).astype(bool)]
-            # Slice the Triangle by the development periods that have data.
-            obj = self[
-                (self.development >= ddim.min()) & (self.development <= ddim.max())
-            ]
+            has_data = list((xp.nansum(obj.values[0, 0, :], -2) != 0).astype("int"))
+            # Take the positions of those periods along tri.development. Pattern labels such as
+            # "12-24" are strings, so a min and max over labels would sort "120-132" before "24-36".
+            positions = [i for i, flag in enumerate(has_data) if flag]
+            # Slice the Triangle from the first to the last development period with data.
+            obj = self.iloc[..., min(positions) : max(positions) + 1]
             obj = cast("TriangleProtocol", cast(object, obj))
             # Slice the triangle by the origin periods that have data.
             return obj[(self.origin >= min_odim) & (self.origin <= max_odim)]
