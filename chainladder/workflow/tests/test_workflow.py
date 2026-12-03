@@ -9,8 +9,6 @@ import pandas as pd
 import pytest
 from sklearn.base import clone
 
-import chainladder as cl
-
 if TYPE_CHECKING:
     from typing import Any, Callable
 

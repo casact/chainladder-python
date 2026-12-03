@@ -15,11 +15,6 @@ from chainladder.core.io import EstimatorIO
 from chainladder.core.common import Common
 from chainladder.utils.utility_functions import RandomStateMixin
 
-from chainladder.core.common import Common
-from chainladder.core.io import EstimatorIO
-from chainladder.development import Development
-from chainladder.tails import TailConstant
-
 if TYPE_CHECKING:
     from chainladder.core import Triangle
 
