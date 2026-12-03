@@ -330,7 +330,8 @@ class Development(DevelopmentBase):
     estimating patterns. Suppose an actuary developing every company in the
     CAS loss reserve database wants industry line-of-business patterns
     rather than patterns fit to each company's own thin data. Comparing the
-    pooled fit against the standalone fit shows why that pooling matters.
+    pooled fit against the standalone fit shows how much the pooling choice
+    moves each line's IBNR.
 
     ..  testcode::
 
@@ -352,17 +353,16 @@ class Development(DevelopmentBase):
     ..  testoutput::
 
                   industry  standalone
-        comauto    1743192     1683249
-        medmal     1330330     1455883
-        othliab    1640597   -14285874
-        ppauto    17138458    17327738
-        prodliab    531648      577127
-        wkcomp     2777812     2498151
+        comauto    1743192     1683196
+        medmal     1330330     1448553
+        othliab    1640597     2010631
+        ppauto    17138458    17327131
+        prodliab    531648      573194
+        wkcomp     2777812     2497733
 
-    The two fits differ in a single parameter, yet the standalone fit lets a
-    handful of small companies with erratic development drive the other
-    liability line to a negative aggregate IBNR, while the pooled patterns
-    keep every line at a reasonable estimate.
+    The two fits differ in a single parameter, yet the standalone fit puts
+    other liability about 23% above the pooled estimate and workers
+    compensation about 10% below it.
 
     """
 
