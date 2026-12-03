@@ -44,6 +44,7 @@
    plot_paired_bootstrap
    plot_leave_one_out
    plot_next_diagonal_backtest
+   plot_scenario_sensitivity
 
 ```
 
@@ -592,6 +593,20 @@ alt: Change in total IBNR on raa and genins when each link ratio is dropped in t
 ```{image} ../images/plot_next_diagonal_backtest.png
 ---
 alt: Bar chart of the 2008 diagonal projection error for State Farm commercial auto, where the latest 3 diagonals miss by less than all diagonals on both incurred and paid
+---
+```
++++
+{bdg-warning}`medium`
+:::
+
+:::{grid-item-card} 
+:columns: 4
+:link: plot_scenario_sensitivity
+:link-type: doc
+**Scenario Testing for Reserving Assumptions**
+```{image} ../images/plot_scenario_sensitivity.png
+---
+alt: Bar charts of unpaid, current year loss ratio and prior period development for commercial auto and other liability under four development and tail scenarios
 ---
 ```
 +++
