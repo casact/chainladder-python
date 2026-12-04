@@ -35,20 +35,28 @@ class GridSearch(BaseEstimator):
         in the list are explored. This enables searching over any sequence
         of parameter settings.
     scoring: callable or dict of callable(s)
-        Should be of the form {'name': callable}.  The callable(s) should
-        return a single value. Two built-in scorers read the final step of
-        the fitted estimator. ``GridSearch.ibnr`` returns the total of its
-        ``ibnr_`` as a float, and ``GridSearch.ldf`` returns its ``ldf_``
-        as a Series indexed by the starting age of each development
-        interval. Each callable gets the fitted estimator as its first
-        argument. A callable with a parameter named ``y``, or with
-        ``**kwargs``, also gets the ``y`` passed to ``fit`` as ``y=y``, the
-        way ``sklearn.metrics.make_scorer`` passes extra arguments by
-        keyword. Other parameters keep their defaults. Four built-in scorers compare
-        the ``ultimate_`` of the final step with actual ultimates in ``y``.
-        ``GridSearch.error``, ``GridSearch.absolute_error`` and
-        ``GridSearch.squared_error`` return totals as floats, and
-        ``GridSearch.error_by_origin`` returns a Series indexed by origin.
+        Should be of the form {'name': callable}. Each callable has the
+        signature ``score_func(model, **kwargs)`` and gets the fitted
+        estimator as ``model``. ``y`` is the only supported keyword. A
+        callable with a parameter named ``y``, or with ``**kwargs``, gets the
+        ``y`` passed to ``fit`` as ``y=y``, the way
+        ``sklearn.metrics.make_scorer`` passes extra arguments by keyword.
+        Any other keyword parameter keeps its default. A callable can return
+        a single value or several, such as the Series that ``GridSearch.ldf``
+        returns. There are six built-in scorers.
+
+        - ``GridSearch.ibnr`` returns the total ``ibnr_`` of the final step
+          as a float.
+        - ``GridSearch.ldf`` returns the ``ldf_`` of the final step as a
+          Series indexed by the starting age of each development interval.
+        - ``GridSearch.error`` returns the total of ``ultimate_`` minus the
+          actual ultimates in ``y`` as a float.
+        - ``GridSearch.absolute_error`` returns the total absolute error as a
+          float.
+        - ``GridSearch.squared_error`` returns the total squared error as a
+          float.
+        - ``GridSearch.error_by_origin`` returns the error as a Series indexed
+          by origin.
     verbose: integer
         Controls the verbosity: the higher, the more messages.
     error_score: 'raise' or numeric
