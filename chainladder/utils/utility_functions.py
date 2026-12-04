@@ -1083,7 +1083,11 @@ def model_diagnostics(
     if isinstance(model, Triangle):
         obj.X_ = obj
     if groupby is not None:
-        obj.X_ = obj.X_.groupby(groupby).sum().cum_to_incr()
+        # The groupby sum returns a plain Triangle, so it gets back the
+        # estimates of X_ that full_expectation_ reads.
+        grouped = obj.X_.groupby(groupby).sum()
+        grouped.__dict__.update(obj.X_._get_estimated_attributes())
+        obj.X_ = grouped.cum_to_incr()
         obj.ultimate_ = obj.ultimate_.groupby(groupby).sum()
         if hasattr(obj, "expectation_"):
             obj.expectation_ = obj.expectation_.groupby(groupby).sum()

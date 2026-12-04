@@ -59,6 +59,25 @@ class DisposalMixin:
         obj.is_cumulative = False
         self._disposal_rate_ = obj.incr_to_cum()
 
+    # Names that ``DisposalRate`` stores on the triangles it returns.
+    _disposal_est_attr = ("_disposal_rate_", "disposal_w_")
+
+    def clear_disposal_est_attr(self):
+        """
+        Delete the disposal estimates stored on this object.
+
+        This deletes ``_disposal_rate_``, the store behind ``disposal_rate_``
+        and ``incr_disposal_rate_``, and the ``disposal_w_`` weights that
+        ``DisposalRate.transform`` sets. Names that are not set are skipped.
+
+        Returns
+        -------
+        self
+        """
+        for name in self._disposal_est_attr:
+            self.__dict__.pop(name, None)
+        return self
+
 
 class DisposalRate(DevelopmentBase, DisposalMixin):
     """

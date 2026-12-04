@@ -112,7 +112,11 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         # Before the line below, which borrows self.X_'s index when both sides
         # are a single row and so would erase what the caller actually passed.
         self.validate_ldf(X_new, self.ldf_)
+        # The addition only aligns X_new with the fitted shape, so X_new keeps
+        # the estimates it carried, such as its process variance settings.
+        estimates = X_new._get_estimated_attributes()
         X_new = X_new + (self.X_.val_to_dev().iloc[0, 0].sum(2) * 0)
+        X_new.__dict__.update(estimates)
         self.validate_weight(X_new, sample_weight)
         if sample_weight:
             sample_weight = sample_weight.set_backend(X_new.array_backend)

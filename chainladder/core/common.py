@@ -242,6 +242,84 @@ class Common:
             X = self
         return _get_full_triangle(X, self.ultimate_, X.is_cumulative)
 
+    # Names that development and method estimators store on the triangles
+    # their ``transform`` and ``predict`` return. The properties above derive
+    # from these and need no clearing.
+    _common_est_attr = (
+        # Development, tails and the other development estimators
+        "ldf_",
+        "sigma_",
+        "std_err_",
+        "average_",
+        "w_",
+        "w_v2_",
+        "std_residuals_",
+        "group_index",
+        "sigma_interpolation",
+        "tail_",
+        "_ave_period",
+        "b_",
+        "earliest_ldf_",
+        "omega_",
+        "theta_",
+        "incremental_fits_",
+        "G_",
+        "_G",
+        "growth",
+        "elr_",
+        "p_to_i_X_",
+        "p_to_i_ldf_",
+        "p_to_i_sigma_",
+        "q_f_",
+        "rho_sigma_",
+        "rho_",
+        "lambda_",
+        "lambda_coef_",
+        "munich_full_triangle_",
+        "paid_ldf_",
+        "case_ldf_",
+        "case_cdf_",
+        "predicted_data_",
+        "zeta_",
+        "incremental_",
+        "tri_zeta",
+        "fit_zeta_",
+        "sample_weight",
+        # Methods
+        "ultimate_",
+        "process_variance_",
+        "expectation_",
+        "apriori",
+        "apriori_",
+        "detrended_apriori_",
+        "n_iters",
+        "full_std_err_",
+        "mack_std_err_",
+        "parameter_risk_",
+        "process_risk_",
+        "total_mack_std_err_",
+        "total_parameter_risk_",
+        "total_process_risk_",
+        "_simulated_full_triangle",
+    )
+
+    def clear_common_est_attr(self):
+        """
+        Delete the development and method estimates stored on this object.
+
+        Each name in ``_common_est_attr`` that is set gets deleted, and names
+        that are not set are skipped. Properties such as ``cdf_`` and
+        ``ibnr_`` derive from the stored names and stop working once those
+        are gone.
+
+        Returns
+        -------
+        self
+        """
+        for name in self._common_est_attr:
+            self.__dict__.pop(name, None)
+        return self
+
     def pipe(self, func, *args, **kwargs):
         """
         Apply ``func(self, *args, **kwargs)``.

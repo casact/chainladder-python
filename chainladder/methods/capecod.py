@@ -349,8 +349,12 @@ class CapeCod(Benktander):
         _, X_new.ldf_ = self.intersection(X_new, self.ldf_)
         # If model was fit at a higher grain, then need to aggregate predicted aprioris too
         if len(set(sample_weight.key_labels) - set(self.apriori_.key_labels)) > 0:
+            # The groupby sum returns a plain Triangle, so it gets back the
+            # estimates of X_new that _get_capecod_aprioris reads.
+            grouped = X_new.groupby(self.apriori_.key_labels).sum()
+            grouped.__dict__.update(X_new._get_estimated_attributes())
             apriori_, detrended_apriori_ = self._get_capecod_aprioris(
-                X_new.groupby(self.apriori_.key_labels).sum(),
+                grouped,
                 sample_weight.groupby(self.apriori_.key_labels).sum(),
             )
         else:
