@@ -115,3 +115,66 @@ def test_predict_keeps_process_variance_on_sims(sims, method, needs_weight):
     assert np.allclose(
         np.nan_to_num(pred.ultimate_.values), np.nan_to_num(fit.ultimate_.values)
     )
+
+
+def _rate_history():
+    import pandas as pd
+
+    return pd.DataFrame({
+        "EffDate": ["2003-01-01", "2006-07-01"],
+        "RateChange": [0.05, -0.1],
+    })
+
+
+@pytest.mark.parametrize(
+    "adjust, names",
+    [
+        (lambda t: cl.Trend(0.05).fit_transform(t), ["trend_"]),
+        (
+            lambda t: cl.ParallelogramOLF(
+                _rate_history(), change_col="RateChange", date_col="EffDate"
+            ).fit_transform(t),
+            ["olf_"],
+        ),
+    ],
+    ids=["Trend", "ParallelogramOLF"],
+)
+def test_arithmetic_drops_adjustment_outputs(adjust, names):
+    prem = cl.load_sample("xyz")["Premium"].latest_diagonal
+    out = adjust(prem)
+    assert all(name in vars(out) for name in names)
+    doubled = out * 2
+    assert not any(name in vars(doubled) for name in names)
+    assert all(name in vars(out) for name in names)
+    assert all(name in vars(out.copy()) for name in names)
+
+
+def test_arithmetic_drops_berquist_sherman_outputs():
+    berq = cl.BerquistSherman(
+        paid_amount="Paid",
+        incurred_amount="Incurred",
+        reported_count="Reported",
+        closed_count="Closed",
+        trend=0.15,
+    ).fit_transform(cl.load_sample("berqsherm").loc["MedMal"])
+    assert "a_" in vars(berq)
+    assert "b_" in vars(berq)
+    halved = berq / 2
+    assert "a_" not in vars(halved)
+    assert "b_" not in vars(halved)
+
+
+def test_clear_adj_est_attr_skips_missing_names():
+    raa = cl.load_sample("raa")
+    assert raa.copy().clear_adj_est_attr() is not None
+
+
+def test_predict_parameters_survive_arithmetic():
+    raa = cl.load_sample("raa")
+    weight = raa.latest_diagonal * 0 + 40_000
+    pred = cl.Benktander(apriori=0.8, n_iters=2).fit(raa, sample_weight=weight)
+    pred = pred.predict(raa, sample_weight=weight)
+    assert (pred.apriori, pred.n_iters) == (0.8, 2)
+    doubled = pred * 2
+    assert (doubled.apriori, doubled.n_iters) == (0.8, 2)
+    assert "ultimate_" not in vars(doubled)

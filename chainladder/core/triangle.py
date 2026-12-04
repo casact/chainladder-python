@@ -2262,6 +2262,10 @@ class Triangle(TriangleBase):
     # Names that ``BootstrapODPSample.transform`` stores for process variance.
     _rand_est_attr = ("random_state", "process_dist", "scale_")
 
+    # Names that ``ParallelogramOLF``, ``Trend`` and ``BerquistSherman`` store
+    # on the triangles their ``transform`` returns.
+    _adj_est_attr = ("olf_", "trend_", "a_", "b_")
+
     def _get_estimated_attributes(self) -> dict:
         """
         Return the stored estimates that ``clear_estimated_attributes`` deletes.
@@ -2269,7 +2273,12 @@ class Triangle(TriangleBase):
         Internal steps that use arithmetic only to align a Triangle pass the
         result back through ``__dict__.update`` to keep these.
         """
-        names = self._common_est_attr + self._disposal_est_attr + self._rand_est_attr
+        names = (
+            self._common_est_attr
+            + self._disposal_est_attr
+            + self._rand_est_attr
+            + self._adj_est_attr
+        )
         return {k: self.__dict__[k] for k in names if k in self.__dict__}
 
     def clear_rand_est_attr(self):
@@ -2290,12 +2299,31 @@ class Triangle(TriangleBase):
             self.__dict__.pop(name, None)
         return self
 
+    def clear_adj_est_attr(self):
+        """
+        Delete the adjustment outputs stored on this Triangle.
+
+        ``ParallelogramOLF.transform`` sets ``olf_``, ``Trend.transform`` sets
+        ``trend_`` and ``BerquistSherman.transform`` sets ``a_`` and ``b_`` on
+        the triangles they return. ``CapeCod`` and ``IncrementalAdditive`` read
+        ``olf_`` and ``trend_`` when they are set. Names that are not set are
+        skipped.
+
+        Returns
+        -------
+        Triangle
+            This Triangle.
+        """
+        for name in self._adj_est_attr:
+            self.__dict__.pop(name, None)
+        return self
+
     def clear_estimated_attributes(self):
         """
         Delete every estimate stored on this Triangle.
 
-        This calls ``clear_common_est_attr``, ``clear_disposal_est_attr`` and
-        ``clear_rand_est_attr`` in turn. Arithmetic and aggregations call it
+        This calls ``clear_common_est_attr``, ``clear_disposal_est_attr``,
+        ``clear_rand_est_attr`` and ``clear_adj_est_attr`` in turn. Arithmetic and aggregations call it
         on the Triangles they return, so a result fits as a plain Triangle.
 
         Returns
@@ -2323,6 +2351,7 @@ class Triangle(TriangleBase):
         self.clear_common_est_attr()
         self.clear_disposal_est_attr()
         self.clear_rand_est_attr()
+        self.clear_adj_est_attr()
         return self
 
     def copy(self):

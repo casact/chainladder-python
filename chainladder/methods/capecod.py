@@ -263,7 +263,11 @@ class CapeCod(Benktander):
         if self.groupby is not None:
             latest = latest.groupby(self.groupby).sum()
             reported_exposure = reported_exposure.groupby(self.groupby).sum()
-        trend_array = self._trend(X.iloc[0] * 0 + 1)
+        # The arithmetic below returns a plain Triangle, so it gets back the
+        # ``trend_`` that ``_trend`` reads.
+        ones = X.iloc[0] * 0 + 1
+        ones.__dict__.update(X.iloc[0]._get_estimated_attributes())
+        trend_array = self._trend(ones)
         X_olf_array = self._onlevel(X)
         sw_olf_array = self._onlevel(sample_weight)
         xp = reported_exposure.get_array_module()

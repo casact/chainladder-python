@@ -244,7 +244,9 @@ class Common:
 
     # Names that development and method estimators store on the triangles
     # their ``transform`` and ``predict`` return. The properties above derive
-    # from these and need no clearing.
+    # from these and need no clearing. Constructor parameters such as
+    # ``apriori`` and ``n_iters`` that ``predict`` copies onto its result are
+    # not estimates and stay off this list.
     _common_est_attr = (
         # Development, tails and the other development estimators
         "ldf_",
@@ -265,7 +267,6 @@ class Common:
         "incremental_fits_",
         "G_",
         "_G",
-        "growth",
         "elr_",
         "p_to_i_X_",
         "p_to_i_ldf_",
@@ -284,15 +285,12 @@ class Common:
         "incremental_",
         "tri_zeta",
         "fit_zeta_",
-        "sample_weight",
         # Methods
         "ultimate_",
         "process_variance_",
         "expectation_",
-        "apriori",
         "apriori_",
         "detrended_apriori_",
-        "n_iters",
         "full_std_err_",
         "mack_std_err_",
         "parameter_risk_",
