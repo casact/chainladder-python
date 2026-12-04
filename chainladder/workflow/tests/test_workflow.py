@@ -478,3 +478,27 @@ def test_ultimate_error_keeps_the_triangle(clrd):
     assert list(error.columns) == list(model.ultimate_.columns)
     assert error.origin.equals(model.ultimate_.origin)
     assert np.allclose(error.values[np.isfinite(error.values)], 1)
+
+
+def test_gridsearch_scorer_keeps_a_defaulted_second_argument():
+    raa = cl.load_sample("raa")
+
+    def scorer(model, offset=5.0):
+        return offset
+
+    grid = cl.GridSearch(
+        cl.Development(), {"n_periods": [-1, 3]}, scoring={"s": scorer}
+    ).fit(raa)
+    assert list(grid.results_["s"]) == [5.0, 5.0]
+
+
+def test_gridsearch_scorer_gets_y_in_a_required_second_argument():
+    raa = cl.load_sample("raa")
+
+    def scorer(model, actual):
+        return actual is None
+
+    grid = cl.GridSearch(
+        cl.Development(), {"n_periods": [-1, 3]}, scoring={"s": scorer}
+    ).fit(raa)
+    assert list(grid.results_["s"]) == [True, True]

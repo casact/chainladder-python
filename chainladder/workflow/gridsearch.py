@@ -817,7 +817,13 @@ class Pipeline(PipelineSL, EstimatorIO):
 
 
 def _call_scorer(scorer, model, y):
-    """Call ``scorer(model, y)``, or ``scorer(model)`` when it takes one argument."""
+    """
+    Call ``scorer(model, y)``, or ``scorer(model)`` when it takes one argument.
+
+    A second positional parameter gets ``y`` when it is named ``y`` or has no
+    default. A closure such as ``lambda model, reported=reported: ...`` keeps
+    its default.
+    """
     try:
         params = list(inspect.signature(scorer).parameters.values())
     except (TypeError, ValueError):
@@ -826,8 +832,9 @@ def _call_scorer(scorer, model, y):
         inspect.Parameter.POSITIONAL_ONLY,
         inspect.Parameter.POSITIONAL_OR_KEYWORD,
     )
-    if len([p for p in params if p.kind in positional]) >= 2 or any(
-        p.kind == inspect.Parameter.VAR_POSITIONAL for p in params
+    second = [p for p in params if p.kind in positional][1:2]
+    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) or any(
+        p.name == "y" or p.default is inspect.Parameter.empty for p in second
     ):
         return scorer(model, y)
     if any(
