@@ -18,13 +18,17 @@ from chainladder.utils.sparse import sp
 from chainladder.core.slice import VirtualColumns
 from chainladder.core.correlation import DevelopmentCorrelation, ValuationCorrelation
 from chainladder.utils.utility_functions import (
+    RandomStateMixin,
     concat,
     num_to_nan,
     num_to_value,
     to_period,
 )
 from chainladder import options, _warn_dask_parallel_deprecated, __dt64_dtype__
-from chainladder._config.deprecation import _deprecated_rename_argument
+from chainladder._config.deprecation import (
+    _deprecated_rename,
+    _deprecated_rename_argument,
+)
 
 try:
     import dask.bag as db
@@ -49,7 +53,7 @@ if TYPE_CHECKING:
     from pandas.core.interchange.dataframe_protocol import DataFrame as DataFrameXchg
 
 
-class Triangle(TriangleBase):
+class Triangle(TriangleBase, RandomStateMixin):
     """
     The core data structure of the chainladder package
 
@@ -2256,6 +2260,19 @@ class Triangle(TriangleBase):
         obj = self.copy()
         obj.values = obj.values * trend
         return obj
+
+    @property
+    @_deprecated_rename("random_state_")
+    def random_state(self):
+        """
+        Deprecated alias of ``random_state_``, the seed for process variance.
+        """
+        return self.random_state_
+
+    @random_state.setter
+    @_deprecated_rename("random_state_")
+    def random_state(self, value):
+        self.random_state_ = value
 
     def copy(self):
         """
