@@ -3,7 +3,7 @@ import pytest
 
 import chainladder as cl
 
-PROCESS_SETTINGS = ["random_state", "process_dist", "scale_"]
+PROCESS_SETTINGS = ["random_state_", "process_dist", "scale_"]
 
 
 @pytest.fixture
