@@ -10,7 +10,6 @@ from chainladder.tails import TailConstant
 from chainladder.development import Development
 from chainladder.core.io import EstimatorIO
 from chainladder.core.common import Common
-from chainladder.utils.utility_functions import RandomStateMixin
 
 from typing import TYPE_CHECKING
 
@@ -112,7 +111,11 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         # Before the line below, which borrows self.X_'s index when both sides
         # are a single row and so would erase what the caller actually passed.
         self.validate_ldf(X_new, self.ldf_)
+        # The addition only aligns X_new with the fitted shape, so X_new keeps
+        # the estimates it carried, such as its process variance settings.
+        estimates = X_new._get_estimated_attributes()
         X_new = X_new + (self.X_.val_to_dev().iloc[0, 0].sum(2) * 0)
+        X_new.__dict__.update(estimates)
         self.validate_weight(X_new, sample_weight)
         if sample_weight:
             sample_weight = sample_weight.set_backend(X_new.array_backend)
@@ -174,7 +177,7 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         Draw process variance into the future cells of ``full_triangle``.
 
         The draws use the attributes ``X`` carries, ``process_dist``,
-        ``scale_`` and ``random_state``, and the future incremental cells
+        ``scale_`` and ``random_state_``, and the future incremental cells
         of ``full_triangle`` beyond ``X`` as expected values.
 
         Parameters
@@ -197,8 +200,8 @@ class MethodBase(BaseEstimator, EstimatorIO, Common):
         xp = full_triangle.get_array_module()
         incr = X.cum_to_incr()
         lower_tri = full_triangle.cum_to_incr() - incr
-        random_state = RandomStateMixin._check_random_state(
-            RandomStateMixin._process_variance_seed(X.random_state), xp
+        random_state = X._check_random_state(
+            X._process_variance_seed(vars(X).get("random_state_")), xp
         )
         lower_tri.values = random_state.gamma(
             shape=abs(lower_tri.values) / X.scale_, scale=X.scale_

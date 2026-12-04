@@ -1498,7 +1498,8 @@ def _triangle_aggregate(
     if not keepdims and obj.shape == (1, 1, 1, 1):
         return obj.values[0, 0, 0, 0]
     else:
-        return obj
+        # The aggregate no longer matches the estimates the input carried.
+        return obj.clear_estimated_attributes()
 
 
 def _groupby_aggregate(
@@ -1560,4 +1561,4 @@ def _groupby_aggregate(
     obj._set_slicers()
     if auto_sparse:
         obj = obj._auto_sparse()
-    return obj
+    return obj.clear_estimated_attributes()

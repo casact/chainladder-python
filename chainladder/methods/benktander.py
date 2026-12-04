@@ -24,16 +24,17 @@ class Benktander(MethodBase, RandomStateMixin):
         Standard deviation of the apriori.  When used in conjunction with the
         bootstrap model, the model samples aprioris from a lognormal distribution
         using this argument as a standard deviation.
-    random_state: int, RandomState instance or None, optional (default=None)
+    random_state: int, RandomState instance, Generator or None, optional (default=None)
         Seed for sampling from the apriori distribution.  This is ignored when
         using as a deterministic method.
         If int, random_state is the seed used by the random number generator;
-        If RandomState instance, random_state is the random number generator;
+        If a RandomState instance or a Generator from ``np.random.default_rng``,
+        random_state is the random number generator;
         If None, ``fit`` draws an integer seed from the RandomState instance
         used by np.random and keeps it as ``random_state_``, and each
         ``predict`` draws a new seed the same way, so its aprioris differ from
         the fit's. Pass an integer to get the same aprioris from ``fit`` and
-        every ``predict``. A RandomState instance keeps advancing, so each
+        every ``predict``. A RandomState instance or a Generator keeps advancing, so each
         ``predict`` continues its sequence.
 
     Attributes
@@ -42,9 +43,9 @@ class Benktander(MethodBase, RandomStateMixin):
         The ultimate losses per the method
     ibnr_: Triangle
         The IBNR per the method
-    random_state_: int, RandomState instance or None
-        The seed the apriori draws used: ``random_state`` when it is an integer
-        or a RandomState instance, otherwise the integer ``fit`` drew. Passing
+    random_state_: int, RandomState instance, Generator or None
+        The seed the apriori draws used: ``random_state`` when it is an integer,
+        a RandomState instance or a Generator, otherwise the integer ``fit`` drew. Passing
         it back as ``random_state`` repeats the draws. It is ``random_state``
         itself when ``apriori_sigma`` is 0, since no draw is made.
 

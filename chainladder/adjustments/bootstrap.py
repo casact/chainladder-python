@@ -35,9 +35,10 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
     drop_valuation: str or list of str (default=None)
         Drops specific valuation periods from residual sample. str must be date
         convertible.
-    random_state: int, RandomState instance or None, optional (default=None)
+    random_state: int, RandomState instance, Generator or None, optional (default=None)
         If int, random_state is the seed used by the random number generator;
-        If RandomState instance, random_state is the random number generator;
+        If a RandomState instance or a Generator from ``np.random.default_rng``,
+        random_state is the random number generator;
         If None, ``fit`` draws an integer seed from the RandomState instance
         used by np.random and keeps it as ``random_state_``. With several
         columns, each column then draws its own seed, so the columns' draws
@@ -55,13 +56,18 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         A set of triangles represented by each simulation
     scale_:
         The scale parameter to be used in generating process risk
-    random_state_: int or RandomState instance
-        The seed the draws used: ``random_state`` when it is an integer or a
-        RandomState instance, otherwise the integer ``fit`` drew. Passing it
+    random_state_: int, RandomState instance or Generator
+        The seed the draws used: ``random_state`` when it is an integer, a
+        RandomState instance or a Generator, otherwise the integer ``fit`` drew. Passing it
         back as ``random_state`` repeats the run, except on a triangle with
         several columns fitted with ``random_state=None``: each column drew its
         own seed and ``random_state_`` seeds only the process-variance draws,
         so calling ``np.random.seed`` before ``fit`` repeats that run instead.
+        The triangles ``transform`` returns carry an integer seed as
+        ``random_state_`` for the process-variance draws. It is
+        ``random_state_`` when that is an integer. A RandomState instance or a
+        Generator gives one integer drawn from it after the residual draws, so
+        every method fit on the same triangles draws the same process variance.
 
     See Also
     --------
@@ -187,12 +193,13 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
                 f"process_dist must be 'gamma' or None, got {self.process_dist!r}."
             )
         self._record_random_state()
+        self.__dict__.pop("_sims_seed", None)
         if X.shape[1] > 1:
             from chainladder.utils.utility_functions import concat
 
             # With random_state=None each column draws its own seed, so the
             # columns' residual draws are independent. An integer or a
-            # RandomState instance is passed to every column.
+            # RandomState instance or a Generator is passed to every column.
             column_state = None if self.random_state is None else self.random_state_
             params = {**self.get_params(), "random_state": column_state}
             out = [
@@ -387,6 +394,10 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         X_new = X.copy()
         X_new = self.resampled_triangles_
         X_new.scale_ = self.scale_
-        X_new.random_state = self.random_state_
+        if "_sims_seed" not in vars(self):
+            # Drawn once, after the residual draws, so the resampled triangles
+            # match a run that never draws it.
+            self._sims_seed = self._integer_seed(self.random_state_)
+        X_new.random_state_ = self._sims_seed
         X_new.process_dist = self.process_dist
         return X_new

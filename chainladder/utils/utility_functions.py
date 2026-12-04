@@ -1083,7 +1083,11 @@ def model_diagnostics(
     if isinstance(model, Triangle):
         obj.X_ = obj
     if groupby is not None:
-        obj.X_ = obj.X_.groupby(groupby).sum().cum_to_incr()
+        # The groupby sum returns a plain Triangle, so it gets back the
+        # estimates of X_ that full_expectation_ reads.
+        grouped = obj.X_.groupby(groupby).sum()
+        grouped.__dict__.update(obj.X_._get_estimated_attributes())
+        obj.X_ = grouped.cum_to_incr()
         obj.ultimate_ = obj.ultimate_.groupby(groupby).sum()
         if hasattr(obj, "expectation_"):
             obj.expectation_ = obj.expectation_.groupby(groupby).sum()
@@ -1320,48 +1324,58 @@ def _get_axis_name(axis: int | str) -> str:
 
 class RandomStateMixin:
     """
-    Seed handling shared by estimators that take a ``random_state`` parameter.
+    Seed handling shared by estimators that take a ``random_state`` parameter
+    and by the triangles ``BootstrapODPSample`` returns.
 
     ``fit`` calls ``_record_random_state`` to store the seed its draws use as
     ``random_state_``, and the draws get their generator from
-    ``_get_random_state``. The static helpers below build generators and
-    seeds, and code outside an estimator, such as the process-variance step
-    of ``BootstrapODPSample``, calls them through the class.
+    ``_get_random_state``. A seed can be an integer, ``None``, a
+    ``RandomState`` instance or a ``Generator`` from ``np.random.default_rng``.
+    The static helpers below build generators and seeds, and a triangle uses
+    them to draw process variance from the seed it carries as
+    ``random_state_``.
     """
 
     @staticmethod
     def _check_random_state(
-        seed: int | np.random.RandomState | None, xp: ModuleType = np
-    ) -> np.random.RandomState:
+        seed: int | np.random.RandomState | np.random.Generator | None,
+        xp: ModuleType = np,
+    ) -> np.random.RandomState | np.random.Generator:
         """
         Return a random number generator for ``seed`` on the array module ``xp``.
 
-        ``sklearn.utils.check_random_state`` handles the three accepted forms:
+        ``sklearn.utils.check_random_state`` handles three of the accepted forms:
         ``None`` gives the global ``np.random`` generator, an integer seeds a new
-        ``RandomState``, and a ``RandomState`` instance is returned as it is. It
-        serves numpy and every module without a ``random.RandomState`` of its own,
-        such as ``sparse``, whose draws numpy then makes. A module that has one,
-        such as cupy, gets a ``RandomState`` built from ``seed`` unless ``seed`` is
-        already one.
+        ``RandomState``, and a ``RandomState`` instance is returned as it is. A
+        ``Generator`` is also returned as it is. This serves numpy and every
+        module without a ``random.RandomState`` of its own, such as ``sparse``,
+        whose draws numpy then makes. A module that has one, such as cupy, gets a
+        ``RandomState`` built from ``seed`` unless ``seed`` is already one. A
+        ``Generator`` seeds it with an integer drawn from the ``Generator``.
         """
         if xp is np or not hasattr(getattr(xp, "random", None), "RandomState"):
+            if isinstance(seed, np.random.Generator):
+                return seed
             from sklearn.utils import check_random_state
 
             return check_random_state(seed)
         if isinstance(seed, xp.random.RandomState):
             return seed
+        if isinstance(seed, np.random.Generator):
+            seed = RandomStateMixin._integer_seed(seed)
         return xp.random.RandomState(seed)
 
     @staticmethod
     def _process_variance_seed(
-        seed: int | np.random.RandomState | None,
-    ) -> int | np.random.RandomState | None:
+        seed: int | np.random.RandomState | np.random.Generator | None,
+    ) -> int | np.random.RandomState | np.random.Generator | None:
         """
         Return the seed for the process-variance draws that follow the draws
         seeded by ``seed``.
 
         An integer seed is offset by 1 so the two sets of draws differ, including
-        for seed 0. A ``RandomState`` instance or ``None`` is passed through.
+        for seed 0. A ``RandomState`` instance, a ``Generator`` or ``None`` is
+        passed through.
         """
         if isinstance(seed, (int, np.integer)):
             return int(seed) + 1
@@ -1369,19 +1383,41 @@ class RandomStateMixin:
 
     @staticmethod
     def _record_seed(
-        seed: int | np.random.RandomState | None,
-    ) -> int | np.random.RandomState:
+        seed: int | np.random.RandomState | np.random.Generator | None,
+    ) -> int | np.random.RandomState | np.random.Generator:
         """
         Return the seed a fit records as ``random_state_``.
 
         For ``None``, one integer is drawn from the global ``np.random`` generator,
         so ``np.random.seed`` still repeats a run and the drawn integer can be
-        passed back as ``random_state``. An integer or a ``RandomState`` instance
-        is returned as it is.
+        passed back as ``random_state``. An integer, a ``RandomState`` instance
+        or a ``Generator`` is returned as it is.
         """
         if seed is None:
             return int(np.random.randint(np.iinfo(np.int32).max))
         return seed
+
+    @staticmethod
+    def _integer_seed(
+        seed: int | np.random.RandomState | np.random.Generator | None,
+    ) -> int:
+        """
+        Return an integer seed for ``seed``.
+
+        An integer is returned as it is. ``None`` draws one integer from the
+        global ``np.random`` generator, a ``RandomState`` instance draws one from
+        itself, and a ``Generator`` draws one from itself. Draws seeded by the
+        result repeat each time, while draws from an instance or a
+        ``Generator`` would advance it.
+        """
+        if isinstance(seed, (int, np.integer)):
+            return int(seed)
+        high = np.iinfo(np.int32).max
+        if isinstance(seed, np.random.Generator):
+            return int(seed.integers(high))
+        if seed is None:
+            return int(np.random.randint(high))
+        return int(seed.randint(high))
 
     def _record_random_state(self, draws: bool = True) -> None:
         """
@@ -1395,7 +1431,9 @@ class RandomStateMixin:
             self._record_seed(self.random_state) if draws else self.random_state
         )
 
-    def _get_random_state(self, xp: ModuleType = np) -> np.random.RandomState:
+    def _get_random_state(
+        self, xp: ModuleType = np
+    ) -> np.random.RandomState | np.random.Generator:
         """
         Return a generator for the seed ``fit`` recorded, on the array module ``xp``.
 
@@ -1403,6 +1441,6 @@ class RandomStateMixin:
         after the fit, such as in ``predict``, take their generator from
         ``random_state`` through ``_check_random_state`` instead.
         """
-        return self._check_random_state(
-            getattr(self, "random_state_", self.random_state), xp
-        )
+        if "random_state_" in vars(self):
+            return self._check_random_state(self.random_state_, xp)
+        return self._check_random_state(self.random_state, xp)
