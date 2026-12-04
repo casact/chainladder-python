@@ -115,3 +115,35 @@ def test_arithmetic_clears_random_state_(raa):
     sims = cl.BootstrapODPSample(n_sims=10, random_state=42).fit_transform(raa)
     assert "random_state_" not in vars(sims * 2)
     assert "random_state_" not in vars(sims.copy().clear_rand_est_attr())
+
+
+class _FakeRandom:
+    RandomState = np.random.RandomState
+
+
+class _FakeXp:
+    random = _FakeRandom
+
+
+def test_generator_seeds_a_backend_random_state():
+    # A backend with its own ``random.RandomState``, such as cupy, gets one
+    # seeded by an integer drawn from the Generator.
+    state = RandomStateMixin._check_random_state(np.random.default_rng(3), _FakeXp)
+    expected = np.random.default_rng(3).integers(np.iinfo(np.int32).max)
+    assert isinstance(state, np.random.RandomState)
+    assert state.randint(1000) == np.random.RandomState(expected).randint(1000)
+
+
+def test_integer_seed_from_none_uses_the_global_generator():
+    np.random.seed(5)
+    first = RandomStateMixin._integer_seed(None)
+    np.random.seed(5)
+    assert RandomStateMixin._integer_seed(None) == first
+
+
+def test_get_random_state_before_fit():
+    est = cl.BootstrapODPSample(random_state=11)
+    assert "random_state_" not in vars(est)
+    assert est._get_random_state().randint(1000) == np.random.RandomState(11).randint(
+        1000
+    )
