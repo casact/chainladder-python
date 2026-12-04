@@ -343,9 +343,9 @@ def test_gridsearch_passes_y_to_scorers_with_y_none(raa):
         return kwargs["y"] is actual
 
     def var_positional(*args):
-        return args[1] is actual
+        return len(args) == 1
 
-    # A scorer whose signature cannot be read gets y as well.
+    # A scorer whose signature cannot be read gets y by keyword.
     class NoSignature:
         __signature__ = property(lambda self: (_ for _ in ()).throw(ValueError()))
 
@@ -492,13 +492,21 @@ def test_gridsearch_scorer_keeps_a_defaulted_second_argument():
     assert list(grid.results_["s"]) == [5.0, 5.0]
 
 
-def test_gridsearch_scorer_gets_y_in_a_required_second_argument():
+def test_gridsearch_scorer_gets_y_only_by_keyword():
     raa = cl.load_sample("raa")
+    actual = raa.copy()
 
-    def scorer(model, actual):
-        return actual is None
+    def named_y(model, offset=5.0, y=None):
+        return y is actual and offset == 5.0
+
+    def other_name(model, actual):
+        return actual
 
     grid = cl.GridSearch(
-        cl.Development(), {"n_periods": [-1, 3]}, scoring={"s": scorer}
-    ).fit(raa)
+        cl.Development(), {"n_periods": [-1, 3]}, scoring={"s": named_y}
+    ).fit(raa, y=actual)
     assert list(grid.results_["s"]) == [True, True]
+    with pytest.raises(TypeError, match="actual"):
+        cl.GridSearch(
+            cl.Development(), {"n_periods": [-1]}, scoring={"s": other_name}
+        ).fit(raa, y=actual)
