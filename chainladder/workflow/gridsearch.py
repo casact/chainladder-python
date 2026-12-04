@@ -40,8 +40,11 @@ class GridSearch(BaseEstimator):
         the fitted estimator. ``GridSearch.ibnr`` returns the total of its
         ``ibnr_`` as a float, and ``GridSearch.ldf`` returns its ``ldf_``
         as a Series indexed by the starting age of each development
-        interval. A callable that takes two arguments, ``scorer(model, y)``,
-        also gets the ``y`` passed to ``fit``. Four built-in scorers compare
+        interval. Each callable gets the fitted estimator as its first
+        argument. A callable with a parameter named ``y``, or with
+        ``**kwargs``, also gets the ``y`` passed to ``fit`` as ``y=y``, the
+        way ``sklearn.metrics.make_scorer`` passes extra arguments by
+        keyword. Other parameters keep their defaults. Four built-in scorers compare
         the ``ultimate_`` of the final step with actual ultimates in ``y``.
         ``GridSearch.error``, ``GridSearch.absolute_error`` and
         ``GridSearch.squared_error`` return totals as floats, and
@@ -278,10 +281,10 @@ class GridSearch(BaseEstimator):
         y: (optional) Triangle
             The actual ultimates, which the built-in ``error`` scorers compare
             with ``ultimate_``. ``y`` is passed to the ``fit`` method of the
-            estimator and to each ``scoring`` callable as ``scorer(model, y)``.
-            The built-in scorers take ``(model, y=None)``. A scorer that takes
-            only one argument, such as ``lambda model: ...``, receives only the
-            fitted model.
+            estimator and to each ``scoring`` callable that has a parameter
+            named ``y`` or takes ``**kwargs``, as ``scorer(model, y=y)``.
+            The built-in scorers take ``(model, y=None)``. Any other scorer,
+            such as ``lambda model: ...``, receives only the fitted model.
         fit_params: (optional) dict of string -> object
             Parameters passed to the ``fit`` method of the estimator
 
@@ -818,28 +821,24 @@ class Pipeline(PipelineSL, EstimatorIO):
 
 def _call_scorer(scorer, model, y):
     """
-    Call ``scorer(model, y)``, or ``scorer(model)`` when it takes one argument.
+    Call ``scorer(model, y=y)``, or ``scorer(model)`` when it cannot take ``y``.
 
-    A second positional parameter gets ``y`` when it is named ``y`` or has no
-    default. A closure such as ``lambda model, reported=reported: ...`` keeps
-    its default.
+    The fitted model is always the first positional argument. ``y`` goes in
+    only by keyword, to a scorer that has a parameter named ``y`` or takes
+    ``**kwargs``. Every other parameter keeps its default, so a closure such
+    as ``lambda model, reported=reported: ...`` scores with ``reported``.
+    A scorer whose signature cannot be read gets ``y`` by keyword.
     """
     try:
-        params = list(inspect.signature(scorer).parameters.values())
+        params = inspect.signature(scorer).parameters.values()
     except (TypeError, ValueError):
-        return scorer(model, y)
-    positional = (
-        inspect.Parameter.POSITIONAL_ONLY,
+        return scorer(model, y=y)
+    takes_y = (
         inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
     )
-    second = [p for p in params if p.kind in positional][1:2]
-    if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params) or any(
-        p.name == "y" or p.default is inspect.Parameter.empty for p in second
-    ):
-        return scorer(model, y)
     if any(
-        p.kind == inspect.Parameter.VAR_KEYWORD
-        or (p.kind == inspect.Parameter.KEYWORD_ONLY and p.name == "y")
+        p.kind == inspect.Parameter.VAR_KEYWORD or (p.name == "y" and p.kind in takes_y)
         for p in params
     ):
         return scorer(model, y=y)
