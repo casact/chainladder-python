@@ -316,7 +316,7 @@ class CapeCod(Benktander):
         Fit on a prior-period view of the data, then apply the model to the
         current Triangle and a refreshed exposure.
 
-        .. testsetup:
+        .. testsetup::
 
             import chainladder as cl
 
