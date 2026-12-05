@@ -472,3 +472,65 @@ def test_reading_cdr_leaves_mack_unchanged(mw2008):
     assert np.isfinite(model.total_cdr_std_err_.values).all()
     np.testing.assert_array_equal(model.summary_.set_backend("numpy").values, summary)
     np.testing.assert_array_equal(model.total_mack_std_err_.values, total)
+
+
+def test_total_std_errs_on_bootstrap_samples(raa, clrd):
+    """
+    The total standard errors work on bootstrap samples (gh-1738).
+
+    A bootstrap sample is keyed by the integer ``Simulation_#``, and building
+    the totals used to pass the Triangle index DataFrame straight to
+    ``pd.DataFrame``, which raises ``ValueError: Index data must be
+    1-dimensional`` on a one-column DataFrame of integers. The totals now
+    hold one finite value per simulation, labelled ``(0,)`` through
+    ``(4,)``, and ``predict`` on the samples works too. The string-keyed
+    controls keep their documented ``(Total,)`` / ``(LOB,)`` row labels and
+    the values they had before the fix.
+    """
+    sims = cl.BootstrapODPSample(n_sims=5, random_state=42).fit_transform(raa)
+    model = cl.MackChainladder().fit(sims)
+    expected = {
+        "total_mack_std_err_": [
+            18084.34302317,
+            28406.06102267,
+            8996.63580956,
+            26021.73841153,
+            18413.63848306,
+        ],
+        "total_cdr_std_err_": [
+            16037.36487036,
+            38989.42985293,
+            6072.0307919,
+            32247.83075318,
+            13023.79853287,
+        ],
+    }
+    for attr in ("total_mack_std_err_", "total_cdr_std_err_"):
+        total = getattr(model, attr)
+        assert total.shape == (5, 1)
+        assert list(total.index) == [(i,) for i in range(5)]
+        assert list(total.columns) == ["values"]
+        assert np.isfinite(total.values).all()
+        assert (total.values > 0).all()
+        np.testing.assert_allclose(total.values.ravel(), expected[attr], rtol=1e-9)
+    predicted = model.predict(sims)
+    assert predicted.total_mack_std_err_.shape == (5, 1)
+    assert list(predicted.total_mack_std_err_.index) == [(i,) for i in range(5)]
+    assert np.isfinite(predicted.total_mack_std_err_.values).all()
+
+    raa_model = cl.MackChainladder().fit(raa)
+    assert list(raa_model.total_mack_std_err_.index) == [("Total",)]
+    np.testing.assert_allclose(
+        raa_model.total_mack_std_err_.values, [[26880.74032989]], rtol=1e-9
+    )
+    lob = clrd["CumPaidLoss"].groupby("LOB").sum()
+    lob_model = cl.MackChainladder().fit(lob)
+    assert list(lob_model.total_mack_std_err_.index) == [
+        (label,)
+        for label in ["comauto", "medmal", "othliab", "ppauto", "prodliab", "wkcomp"]
+    ]
+    np.testing.assert_allclose(
+        lob_model.total_mack_std_err_.values.ravel()[:2],
+        [64969.03606442, 101860.40461743],
+        rtol=1e-9,
+    )

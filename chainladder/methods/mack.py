@@ -6,6 +6,22 @@ import pandas as pd
 from chainladder.methods import Chainladder
 
 
+def _triangle_index_to_tuples(index: pd.DataFrame) -> pd.Index:
+    """
+    Convert a Triangle index DataFrame to an Index of row tuples.
+
+    Passing a Triangle ``index`` (a DataFrame) straight to ``pd.DataFrame``
+    relies on pandas turning it into an Index of row tuples, which works for
+    string keys but raises ``ValueError: Index data must be 1-dimensional``
+    on a one-column DataFrame of integers, e.g. the ``Simulation_#`` key of
+    bootstrap samples. Building the tuple Index explicitly keeps the
+    documented ``(Total,)`` row labels and works for integer keys too.
+    """
+    values = np.empty(len(index), dtype=object)
+    values[:] = [tuple(row) for row in index.to_numpy()]
+    return pd.Index(values)
+
+
 class MackChainladder(Chainladder):
     """
     Basic stochastic chainladder method popularized by Thomas Mack
@@ -482,7 +498,9 @@ class MackChainladder(Chainladder):
             out = obj.set_backend("numpy").sqrt().values[..., 0, -1]
         else:
             out = obj.sqrt().values[..., 0, -1]
-        return pd.DataFrame(out, index=obj.index, columns=obj.columns)
+        return pd.DataFrame(
+            out, index=_triangle_index_to_tuples(obj.index), columns=obj.columns
+        )
 
     @property
     def cdr_std_err_(self):
@@ -581,7 +599,9 @@ class MackChainladder(Chainladder):
         """
         obj = self.X_
         out = np.sqrt(self._get_cdr_msep()[1])
-        return pd.DataFrame(out, index=obj.index, columns=obj.columns)
+        return pd.DataFrame(
+            out, index=_triangle_index_to_tuples(obj.index), columns=obj.columns
+        )
 
     def _get_cdr_msep(self):
         """
