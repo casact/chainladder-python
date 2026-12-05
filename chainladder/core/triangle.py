@@ -926,7 +926,7 @@ class Triangle(TriangleBase):
         --------
         Annual-grain development on a loss Triangle is reported as month lags.
 
-        .. testsetup:
+        .. testsetup::
 
             import chainladder as cl
 
@@ -1143,6 +1143,7 @@ class Triangle(TriangleBase):
         A loss Triangle is not a pattern.
 
         .. testsetup::
+
             import chainladder as cl
 
         .. testcode::
@@ -1150,7 +1151,7 @@ class Triangle(TriangleBase):
             tr = cl.load_sample('ukmotor')
             print(tr.is_pattern)
 
-        .. testoutput:
+        .. testoutput::
 
             False
 
@@ -1406,13 +1407,13 @@ class Triangle(TriangleBase):
 
         .. testoutput::
 
-                 12-24     24-36     36-48     48-60     60-72    72-84
-        2007  1.915694  1.336902  1.190391  1.098935  1.049902  1.02753
-        2008  1.925269  1.295729  1.118225  1.085655  1.051911      NaN
-        2009  1.902870  1.234826  1.148734  1.105317       NaN      NaN
-        2010  1.804424  1.261032  1.135066       NaN       NaN      NaN
-        2011  1.902892  1.293782       NaN       NaN       NaN      NaN
-        2012  1.891415       NaN       NaN       NaN       NaN      NaN
+                     12-24     24-36     36-48     48-60     60-72    72-84
+            2007  1.915694  1.336902  1.190391  1.098935  1.049902  1.02753
+            2008  1.925269  1.295729  1.118225  1.085655  1.051911      NaN
+            2009  1.902870  1.234826  1.148734  1.105317       NaN      NaN
+            2010  1.804424  1.261032  1.135066       NaN       NaN      NaN
+            2011  1.902892  1.293782       NaN       NaN       NaN      NaN
+            2012  1.891415       NaN       NaN       NaN       NaN      NaN
 
         Each cell is the ratio of the cumulative value at the next development
         period to the value at the current period. ``link_ratio`` carries
@@ -1451,7 +1452,7 @@ class Triangle(TriangleBase):
 
         .. testsetup::
 
-            import chainladder cl
+            import chainladder as cl
 
         .. testcode::
 
