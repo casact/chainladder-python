@@ -131,6 +131,7 @@ class TriangleProtocol(Protocol):
         keepdims: bool = False,
         implicit_axis: bool = False,
     ) -> DataFrame | Series: ...
+    def to_frame_2d(self, values: ArrayLike) -> DataFrame: ...
     def sum(
         self, axis: str | int | None = None, *args, **kwargs
     ) -> TriangleProtocol: ...  # -> Self once Python 3.10 is deprecated.
