@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     from numpy import ndarray
+    from numpy.typing import ArrayLike
     from pandas import DataFrame, Series
     from pandas._typing import IndexLabel
 
@@ -363,6 +364,39 @@ class TrianglePandas(_TrianglePandasBase):
                     keepdims=True,
                     implicit_axis=implicit_axis,
                 )
+
+    def to_frame_2d(self, values: ArrayLike) -> DataFrame:
+        """
+        Build a DataFrame from a 2D array aligned to this Triangle.
+
+        Unlike :meth:`to_frame`, which lays the Triangle out by origin and
+        development, this frames a triangle-level statistic: one row per
+        key of the Triangle and one column per value column, e.g. the
+        total standard error of a fitted model. NaN values are preserved.
+
+        Parameters
+        ----------
+        values : ArrayLike
+            A 2D array with one row per key of this Triangle and one column
+            per value column of this Triangle.
+
+        Returns
+        -------
+        DataFrame
+            ``values`` with the Triangle's keys as a tuple index — one tuple
+            per key, e.g. ``(Total,)`` — and the Triangle's value columns
+            as the columns.
+        """
+        index = np.empty(len(self.index), dtype=object)
+        index[:] = [tuple(row) for row in self.index.to_numpy()]
+        values = np.asarray(values)
+        if values.ndim != 2:
+            raise ValueError(
+                "to_frame_2d expects a 2D array with one row per key and one "
+                f"column per value column, got {values.ndim}D array with shape "
+                f"{values.shape}."
+            )
+        return pd.DataFrame(values, index=pd.Index(index), columns=self.columns)
 
     def plot(self, *args: Any, **kwargs: Any) -> None:
         """

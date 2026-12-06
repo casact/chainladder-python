@@ -60,6 +60,59 @@ def test_to_frame_unusual(clrd):
     assert (a == b).all().all()
 
 
+def test_to_frame_2d(raa, clrd):
+    """
+    to_frame_2d frames a 2D array by the Triangle's keys and value columns.
+
+    Unlike to_frame, which lays the Triangle out by origin and development
+    and fills NaN with 0, this keeps the (key,) tuple index — including
+    integer keys such as a bootstrap sample's Simulation_#, where passing
+    the Triangle index DataFrame straight to pd.DataFrame raises
+    ValueError — and preserves NaN.
+    """
+    out = raa.to_frame_2d(np.array([[42.0]]))
+    assert list(out.index) == [("Total",)]
+    assert list(out.columns) == ["values"]
+    np.testing.assert_array_equal(out.values, [[42.0]])
+
+    lob = clrd["CumPaidLoss"].groupby("LOB").sum()
+    values = np.arange(6, dtype=float).reshape(6, 1)
+    out = lob.to_frame_2d(values)
+    assert list(out.index) == [
+        (label,)
+        for label in ["comauto", "medmal", "othliab", "ppauto", "prodliab", "wkcomp"]
+    ]
+    assert list(out.columns) == ["CumPaidLoss"]
+    np.testing.assert_array_equal(out.values, values)
+
+    sims = cl.BootstrapODPSample(n_sims=5, random_state=42).fit_transform(raa)
+    values = np.array([[np.nan], [1.0], [2.0], [3.0], [4.0]])
+    out = sims.to_frame_2d(values)
+    assert list(out.index) == [(i,) for i in range(5)]
+    assert list(out.columns) == ["values"]
+    assert np.isnan(out.values[0, 0])
+    np.testing.assert_array_equal(out.values[1:], values[1:])
+
+    lob_all = clrd.groupby("LOB").sum()
+    values = np.arange(36, dtype=float).reshape(6, 6)
+    out = lob_all.to_frame_2d(values)
+    assert out.shape == (6, 6)
+    assert list(out.index) == [
+        (label,)
+        for label in ["comauto", "medmal", "othliab", "ppauto", "prodliab", "wkcomp"]
+    ]
+    assert list(out.columns) == list(lob_all.columns)
+    np.testing.assert_array_equal(out.values, values)
+
+    empty = lob.iloc[:0]
+    out = empty.to_frame_2d(np.empty((0, 1)))
+    assert out.shape == (0, 1)
+    assert list(out.columns) == ["CumPaidLoss"]
+
+    with pytest.raises(ValueError, match="expects a 2D array"):
+        raa.to_frame_2d(np.zeros(1))
+
+
 def test_link_ratio(raa, atol):
     assert (
         raa.link_ratio * raa.iloc[:, :, :-1, :-1].values - raa.values[:, :, :-1, 1:]
