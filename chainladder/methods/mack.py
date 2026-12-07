@@ -481,7 +481,7 @@ class MackChainladder(Chainladder):
             out = obj.set_backend("numpy").sqrt().values[..., 0, -1]
         else:
             out = obj.sqrt().values[..., 0, -1]
-        return obj.to_frame_2d(out)
+        return obj._to_frame_2d(out)
 
     @property
     def cdr_std_err_(self):
@@ -580,7 +580,7 @@ class MackChainladder(Chainladder):
         """
         obj = self.X_
         out = np.sqrt(self._get_cdr_msep()[1])
-        return obj.to_frame_2d(out)
+        return obj._to_frame_2d(out)
 
     def _get_cdr_msep(self):
         """
