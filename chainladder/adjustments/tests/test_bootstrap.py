@@ -253,10 +253,6 @@ def test_process_dist_none_gives_parameter_risk_only(raa, estimator):
     assert np.allclose(
         plain.full_triangle_.values[..., -1:], plain.ultimate_.values, equal_nan=True
     )
-    if estimator is cl.MackChainladder:
-        # MackChainladder.predict fails on a sample with several simulations
-        # on main, with or without process variance.
-        return
     pred = plain.predict(without, sample_weight=weight)
     assert pred.process_variance_ is None
     assert np.allclose(pred.ultimate_.values, plain.ultimate_.values, equal_nan=True)
