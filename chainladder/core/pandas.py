@@ -365,7 +365,7 @@ class TrianglePandas(_TrianglePandasBase):
                     implicit_axis=implicit_axis,
                 )
 
-    def to_frame_2d(self, values: ArrayLike) -> DataFrame:
+    def _to_frame_2d(self, values: ArrayLike) -> DataFrame:
         """
         Build a DataFrame from a 2D array aligned to this Triangle.
 
@@ -373,6 +373,11 @@ class TrianglePandas(_TrianglePandasBase):
         development, this frames a triangle-level statistic: one row per
         key of the Triangle and one column per value column, e.g. the
         total standard error of a fitted model. NaN values are preserved.
+
+        Private for now: it is meant to be merged into :meth:`to_frame`
+        once the open issues with :meth:`to_frame` (e.g. its ``fillna``
+        handling) are fixed, so it stays out of the public API to avoid
+        a deprecation cycle later.
 
         Parameters
         ----------
@@ -392,7 +397,7 @@ class TrianglePandas(_TrianglePandasBase):
         values = np.asarray(values)
         if values.ndim != 2:
             raise ValueError(
-                "to_frame_2d expects a 2D array with one row per key and one "
+                "_to_frame_2d expects a 2D array with one row per key and one "
                 f"column per value column, got {values.ndim}D array with shape "
                 f"{values.shape}."
             )
