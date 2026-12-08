@@ -283,6 +283,10 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         adj_resid_dist = resids[xp.isfinite(resids)]  # Missing k,v dimensions
         # Suggestions from Using the ODP Bootstrap Model: A Practitioners Guide
         adj_resid_dist = adj_resid_dist[adj_resid_dist != 0]
+        if len(adj_resid_dist) == 0:
+            raise ValueError(
+                "The triangle has no nonzero residuals to resample, so it cannot be bootstrapped."
+            )
         adj_resid_dist = adj_resid_dist - xp.mean(adj_resid_dist)
         random_state = self._get_random_state(xp)
         resampled_residual = [
