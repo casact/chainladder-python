@@ -292,3 +292,12 @@ def test_fit_on_a_copy_or_slice_uses_its_own_values(raa):
     assert part.ultimate_.shape == (5, 1, 10, 1)
     assert part.process_variance_ is not None
     assert part.process_variance_.shape[0] == 5
+
+
+def test_check_lack_of_non_zero_residuals(clrd):
+    """
+    Check that ``fit`` raises a clear error when the triangle has no nonzero residuals.
+    """
+    t = clrd.loc["Adriatic Ins Co", "othliab"]["CumPaidLoss"]
+    with pytest.raises(ValueError, match="no nonzero residuals"):
+        cl.BootstrapODPSample(n_sims=5).fit(t)
