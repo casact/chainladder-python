@@ -2244,8 +2244,10 @@ class Triangle(TriangleBase):
             )
         )
         vector = (
-            (start.year - vector.year) * 12 + (start.month - vector.month)
-        ).values.reshape(self.shape[-2:], order="f")
+            ((start.year - vector.year) * 12 + (start.month - vector.month))
+            .to_numpy(copy=True)
+            .reshape(self.shape[-2:], order="f")
+        )
         if self.is_ultimate and ultimate_lag is not None and vector.shape[-1] > 1:
             vector[:, -1] = vector[:, -2] + ultimate_lag
         trend = (
