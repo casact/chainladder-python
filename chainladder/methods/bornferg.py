@@ -34,6 +34,16 @@ class BornhuetterFerguson(Benktander):
         the fit's. Pass an integer to get the same aprioris from ``fit`` and
         every ``predict``. A RandomState instance keeps advancing, so each
         ``predict`` continues its sequence.
+    mack_stats: bool, optional (default=False)
+        When True, ``fit`` also computes the analytical prediction error of the
+        reserve after Mack (2008). See ``Benktander`` for the method and the
+        attributes it sets.
+    apriori_cv: float, optional (default=0.0)
+        Coefficient of variation of the apriori ultimate. Used only when
+        ``mack_stats=True``.
+    tail_cv: float, optional (default=0.5)
+        Coefficient of variation of the share of the ultimate paid after the
+        last development age. Used only when ``mack_stats=True``.
 
     Attributes
     ----------
@@ -111,10 +121,21 @@ class BornhuetterFerguson(Benktander):
         1990  24861.068855
     """
 
-    def __init__(self, apriori=1.0, apriori_sigma=0.0, random_state=None):
+    def __init__(
+        self,
+        apriori=1.0,
+        apriori_sigma=0.0,
+        random_state=None,
+        mack_stats=False,
+        apriori_cv=0.0,
+        tail_cv=0.5,
+    ):
         self.apriori = apriori
         self.apriori_sigma = apriori_sigma
         self.random_state = random_state
+        self.mack_stats = mack_stats
+        self.apriori_cv = apriori_cv
+        self.tail_cv = tail_cv
 
     def fit(self, X, y=None, sample_weight=None):
         """
