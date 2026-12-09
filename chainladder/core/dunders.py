@@ -56,6 +56,18 @@ class TriangleDunders:
         """Common functionality AFTER arithmetic operations"""
         obj.values = obj.values * obj.get_array_module().nan_to_num(obj.nan_triangle)
         obj.values = num_to_nan(obj.values)
+        return self._clear_result(obj)
+
+    def _clear_result(self, obj):
+        """
+        Delete the estimates a fitted Triangle carries from a new result.
+
+        Arithmetic returns a new Triangle whose values no longer match the
+        estimates that ``transform`` or ``predict`` stored, so the result
+        fits as a plain Triangle.
+        """
+        if obj is not self and hasattr(obj, "clear_estimated_attributes"):
+            obj.clear_estimated_attributes()
         return obj
 
     def _compatibility_check(self, x, y):
@@ -420,7 +432,7 @@ class TriangleDunders:
     def __neg__(self):
         obj = self.copy()
         obj.values = -obj.values
-        return obj
+        return self._clear_result(obj)
 
     def __pos__(self):
         return self
@@ -428,7 +440,7 @@ class TriangleDunders:
     def __abs__(self):
         obj = self.copy()
         obj.values = abs(obj.values)
-        return obj
+        return self._clear_result(obj)
 
     def __mul__(self, other):
         """
@@ -474,7 +486,7 @@ class TriangleDunders:
             obj = self._arithmetic_mapper(obj, other, f)
         else:
             obj.values = obj.values * other
-        return obj
+        return self._clear_result(obj)
 
     def __rmul__(self, other):
         return self if other == 1 else self.__mul__(other)
@@ -493,13 +505,13 @@ class TriangleDunders:
         else:
             xp = obj.get_array_module()
             obj.values = xp.nan_to_num(obj.values) ** other
-        return obj
+        return self._clear_result(obj)
 
     def __round__(self, other):
         obj = self.copy()
         xp = obj.get_array_module()
         obj.values = xp.round(obj.values, other)
-        return obj
+        return self._clear_result(obj)
 
     def __truediv__(self, other: Any):
         """
@@ -566,13 +578,13 @@ class TriangleDunders:
             obj = self._arithmetic_mapper(obj, other, f)
         else:
             obj.values = obj.values / other
-        return obj
+        return self._clear_result(obj)
 
     def __rtruediv__(self, other):
         obj = self.copy()
         obj.values = other / self.values
         obj.values = num_to_nan(obj.values)
-        return obj
+        return self._clear_result(obj)
 
     def equals(self, other: object) -> bool:
         """
@@ -655,7 +667,7 @@ class TriangleDunders:
             value = value.set_backend(backend).values
         obj = left.copy()
         obj.values = op(obj.values, value)
-        return obj
+        return self._clear_result(obj)
 
     def __lt__(self, value):
         return self._compare(value, operator.lt)

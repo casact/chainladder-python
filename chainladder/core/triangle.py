@@ -18,13 +18,17 @@ from chainladder.utils.sparse import sp
 from chainladder.core.slice import VirtualColumns
 from chainladder.core.correlation import DevelopmentCorrelation, ValuationCorrelation
 from chainladder.utils.utility_functions import (
+    RandomStateMixin,
     concat,
     num_to_nan,
     num_to_value,
     to_period,
 )
 from chainladder import options, _warn_dask_parallel_deprecated, __dt64_dtype__
-from chainladder._config.deprecation import _deprecated_rename_argument
+from chainladder._config.deprecation import (
+    _deprecated_rename,
+    _deprecated_rename_argument,
+)
 
 try:
     import dask.bag as db
@@ -49,7 +53,7 @@ if TYPE_CHECKING:
     from pandas.core.interchange.dataframe_protocol import DataFrame as DataFrameXchg
 
 
-class Triangle(TriangleBase):
+class Triangle(TriangleBase, RandomStateMixin):
     """
     The core data structure of the chainladder package
 
@@ -1425,8 +1429,10 @@ class Triangle(TriangleBase):
             obj: Triangle = (1 / self.iloc[..., :-1]) * self.iloc[..., 1:].values
             if not obj.is_full:
                 obj = obj[obj.valuation < obj.valuation_date]
-            if hasattr(obj, "w_"):
-                w_ = obj.w_[..., : len(obj.odims), :]
+            # The arithmetic above returns a plain Triangle, so the weights
+            # come from self.
+            if hasattr(self, "w_"):
+                w_ = self.w_[..., : len(obj.odims), :]
                 obj = obj * w_ if obj.shape == w_.shape else obj
             obj.is_pattern = True
             obj.is_cumulative = False
@@ -1486,8 +1492,11 @@ class Triangle(TriangleBase):
         obj: Triangle = self.incr_to_cum() / self.ultimate_.values
         if not obj.is_full:
             obj = obj[obj.valuation <= obj.valuation_date]
-        if hasattr(obj, "disposal_w_"):
-            obj = obj * obj.disposal_w_ if obj.shape == obj.disposal_w_.shape else obj
+        # The division above returns a plain Triangle, so the weights come
+        # from self.
+        if hasattr(self, "disposal_w_"):
+            weight = self.disposal_w_
+            obj = obj * weight if obj.shape == weight.shape else obj
         obj.is_pattern = True
         obj.is_cumulative = True
         obj.is_disposal_rate = True
@@ -2254,6 +2263,114 @@ class Triangle(TriangleBase):
         obj = self.copy()
         obj.values = obj.values * trend
         return obj
+
+    # Names that ``BootstrapODPSample.transform`` stores for process variance.
+    _rand_est_attr = ("random_state_", "process_dist", "scale_")
+
+    @property
+    @_deprecated_rename("random_state_")
+    def random_state(self):
+        """
+        Deprecated alias of ``random_state_``, the seed for process variance.
+        """
+        return self.random_state_
+
+    @random_state.setter
+    @_deprecated_rename("random_state_")
+    def random_state(self, value):
+        self.random_state_ = value
+
+    # Names that ``ParallelogramOLF``, ``Trend`` and ``BerquistSherman`` store
+    # on the triangles their ``transform`` returns.
+    _adj_est_attr = ("olf_", "trend_", "a_", "b_")
+
+    def _get_estimated_attributes(self) -> dict:
+        """
+        Return the stored estimates that ``clear_estimated_attributes`` deletes.
+
+        Internal steps that use arithmetic only to align a Triangle pass the
+        result back through ``__dict__.update`` to keep these.
+        """
+        names = (
+            self._common_est_attr
+            + self._disposal_est_attr
+            + self._rand_est_attr
+            + self._adj_est_attr
+        )
+        return {k: self.__dict__[k] for k in names if k in self.__dict__}
+
+    def clear_rand_est_attr(self):
+        """
+        Delete the process variance settings stored on this Triangle.
+
+        ``BootstrapODPSample.transform`` sets ``random_state_``,
+        ``process_dist`` and ``scale_`` on the triangles it returns, and
+        ``MethodBase`` reads them to draw process variance. Names that are
+        not set are skipped.
+
+        Returns
+        -------
+        Triangle
+            This Triangle.
+        """
+        for name in self._rand_est_attr:
+            self.__dict__.pop(name, None)
+        return self
+
+    def clear_adj_est_attr(self):
+        """
+        Delete the adjustment outputs stored on this Triangle.
+
+        ``ParallelogramOLF.transform`` sets ``olf_``, ``Trend.transform`` sets
+        ``trend_`` and ``BerquistSherman.transform`` sets ``a_`` and ``b_`` on
+        the triangles they return. ``CapeCod`` and ``IncrementalAdditive`` read
+        ``olf_`` and ``trend_`` when they are set. Names that are not set are
+        skipped.
+
+        Returns
+        -------
+        Triangle
+            This Triangle.
+        """
+        for name in self._adj_est_attr:
+            self.__dict__.pop(name, None)
+        return self
+
+    def clear_estimated_attributes(self):
+        """
+        Delete every estimate stored on this Triangle.
+
+        This calls ``clear_common_est_attr``, ``clear_disposal_est_attr``,
+        ``clear_rand_est_attr`` and ``clear_adj_est_attr`` in turn. Arithmetic and aggregations call it
+        on the Triangles they return, so a result fits as a plain Triangle.
+
+        Returns
+        -------
+        Triangle
+            This Triangle.
+
+        Examples
+        --------
+        .. testsetup::
+
+            import chainladder as cl
+
+        .. testcode::
+
+            dev = cl.Development().fit_transform(cl.load_sample("raa"))
+            print("ldf_" in dev, "ldf_" in dev.copy().clear_estimated_attributes())
+            print("ldf_" in dev * 2)
+
+        .. testoutput::
+
+            True False
+            False
+        """
+        self.clear_common_est_attr()
+        self.clear_disposal_est_attr()
+        self.clear_rand_est_attr()
+        self.clear_adj_est_attr()
+        return self
 
     def copy(self):
         """
