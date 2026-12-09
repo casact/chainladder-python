@@ -343,6 +343,15 @@ def test_trend_invalid_axis_raises(raa: Triangle) -> None:
         raa.trend(0.05, axis="development")
 
 
+def test_trend_ultimate_lag_with_full_triangle(raa):
+    """
+    Check that ``trend`` with ``ultimate_lag`` works on a full triangle and keeps its shape.
+    """
+    full = cl.Chainladder().fit(raa).full_triangle_
+    trended = full.trend(0.05, axis="valuation", ultimate_lag=1)
+    assert trended.shape == full.shape
+
+
 def test_valuation_shift(qtr):
     x = qtr.iloc[0, 0]
     assert x[x.valuation <= x.valuation_date].equals(x)
