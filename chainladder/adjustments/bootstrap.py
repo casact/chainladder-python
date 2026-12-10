@@ -12,8 +12,10 @@ from warnings import warn
 
 class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
     """
-    Class to generate bootstrap samples of triangles.  Currently this Only
-    supports 'single' triangles (single index and single column).
+    Class to generate bootstrap samples of triangles.  The triangle must have
+    a single index.  It may have several columns, and each column is resampled
+    on its own.  Fitting Chainladder to a sample with more than one column
+    fails for now (see #1715).
 
     Parameters
     ----------
