@@ -14,8 +14,9 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
     """
     Class to generate bootstrap samples of triangles.  The triangle must have
     a single index.  It may have several columns, and each column is resampled
-    on its own.  Fitting Chainladder to a sample with more than one column
-    fails for now (see #1715).
+    separately.  An integer ``random_state`` gives every column the same seed,
+    so the columns draw from the same random stream.  Fitting Chainladder to a
+    sample with more than one column fails for now (see #1715).
 
     Parameters
     ----------
