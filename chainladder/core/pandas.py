@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from typing import Any, Literal
 
     from numpy import ndarray
+    from numpy.typing import ArrayLike
     from pandas import DataFrame, Series
     from pandas._typing import IndexLabel
 
@@ -43,6 +44,28 @@ if TYPE_CHECKING:
     _TrianglePandasBase = TriangleProtocol
 else:
     _TrianglePandasBase = object
+
+
+def _cumsum_values(
+    values: BackendArray,
+    mask: BackendArray,
+    axis: int,
+    xp: ModuleType,
+    is_sparse: bool,
+) -> BackendArray:
+    if is_sparse:
+        # sparse has no cumsum: add one slice at a time, which stays sparse.
+        prefixes = []
+        running = None
+        for stop in range(1, values.shape[axis] + 1):
+            indexer = [slice(None)] * axis + [slice(stop - 1, stop)]
+            increment = xp.nan_to_num(values[tuple(indexer)])
+            running = increment if running is None else running + increment
+            prefixes.append(running)
+        cumulative = xp.concatenate(prefixes, axis=axis) if prefixes else values
+    else:
+        cumulative = xp.nancumsum(values, axis)
+    return cast("BackendArray", num_to_nan(cumulative * mask[None, None]))
 
 
 class TriangleGroupBy:
@@ -124,10 +147,18 @@ class TriangleGroupBy:
         xp = obj.get_array_module()
         values = []
         positions = []
+        mask = obj.nan_triangle
         for rows in self.groups.indices.values():
             indexer = [slice(None)] * self.axis + [rows]
-            group = obj.iloc[tuple(indexer)].cumsum(self.axis, auto_sparse=False)
-            values.append(group.values)
+            values.append(
+                _cumsum_values(
+                    obj.values[tuple(indexer)],
+                    mask[tuple(indexer[2:])],
+                    self.axis,
+                    xp,
+                    obj.array_backend == "sparse",
+                )
+            )
             positions.extend(rows)
 
         # Rows excluded by groupby (e.g. missing keys) have no running total.
@@ -240,30 +271,22 @@ class TrianglePandas(_TrianglePandasBase):
             else self._get_axis(axis)
         )
         xp = obj.get_array_module()
-        if obj.array_backend == "sparse":
-            # sparse has no cumsum: add one slice at a time, which stays sparse.
-            prefixes = []
-            running = None
-            for stop in range(1, obj.shape[axis] + 1):
-                indexer = [slice(None)] * axis + [slice(stop - 1, stop)]
-                increment = xp.nan_to_num(obj.values[tuple(indexer)])
-                running = increment if running is None else running + increment
-                prefixes.append(running)
-            values = xp.concatenate(prefixes, axis=axis) if prefixes else obj.values
-        else:
-            values = xp.nancumsum(obj.values, axis)
-        obj.values = cast(
-            "BackendArray", num_to_nan(values * obj.nan_triangle[None, None])
+        obj.values = _cumsum_values(
+            obj.values, obj.nan_triangle, axis, xp, obj.array_backend == "sparse"
         )
         if auto_sparse:
             obj = obj._auto_sparse()
         return obj
 
     def quantile(
-        self, axis: str | int | None = None, *args: Any, **kwargs: Any
+        self,
+        q: float = 0.5,
+        axis: str | int | None = None,
+        *args: Any,
+        **kwargs: Any,
     ) -> Triangle:
         """Refer to pandas for ``quantile`` functionality."""
-        return _triangle_aggregate(self, "nanquantile", axis, *args, **kwargs)
+        return _triangle_aggregate(self, "nanquantile", axis, q, *args, **kwargs)
 
     def diff(
         self,
@@ -525,6 +548,44 @@ class TrianglePandas(_TrianglePandasBase):
                     keepdims=True,
                     implicit_axis=implicit_axis,
                 )
+
+    def _to_frame_2d(self, values: ArrayLike) -> DataFrame:
+        """
+        Build a DataFrame from a 2D array aligned to this Triangle.
+
+        Unlike :meth:`to_frame`, which lays the Triangle out by origin and
+        development, this frames a triangle-level statistic: one row per
+        key of the Triangle and one column per value column, e.g. the
+        total standard error of a fitted model. NaN values are preserved.
+
+        Private for now: it is meant to be merged into :meth:`to_frame`
+        once the open issues with :meth:`to_frame` (e.g. its ``fillna``
+        handling) are fixed, so it stays out of the public API to avoid
+        a deprecation cycle later.
+
+        Parameters
+        ----------
+        values : ArrayLike
+            A 2D array with one row per key of this Triangle and one column
+            per value column of this Triangle.
+
+        Returns
+        -------
+        DataFrame
+            ``values`` with the Triangle's keys as a tuple index — one tuple
+            per key, e.g. ``(Total,)`` — and the Triangle's value columns
+            as the columns.
+        """
+        index = np.empty(len(self.index), dtype=object)
+        index[:] = [tuple(row) for row in self.index.to_numpy()]
+        values = np.asarray(values)
+        if values.ndim != 2:
+            raise ValueError(
+                "_to_frame_2d expects a 2D array with one row per key and one "
+                f"column per value column, got {values.ndim}D array with shape "
+                f"{values.shape}."
+            )
+        return pd.DataFrame(values, index=pd.Index(index), columns=self.columns)
 
     def plot(self, *args: Any, **kwargs: Any) -> None:
         """
@@ -847,12 +908,12 @@ class TrianglePandas(_TrianglePandasBase):
         # Case when triangle has multiple development periods, e.g., not latest diagonal or ultimate.
         if obj.shape[-1] != 1:
             # Flag the development periods that have data.
-            ddim = list((xp.nansum(obj.values[0, 0, :], -2) != 0).astype("int"))
-            ddim = obj.development[pd.Series(ddim).astype(bool)]
-            # Slice the Triangle by the development periods that have data.
-            obj = self[
-                (self.development >= ddim.min()) & (self.development <= ddim.max())
-            ]
+            has_data = list((xp.nansum(obj.values[0, 0, :], -2) != 0).astype("int"))
+            # Take the positions of those periods along tri.development. Pattern labels such as
+            # "12-24" are strings, so a min and max over labels would sort "120-132" before "24-36".
+            positions = [i for i, flag in enumerate(has_data) if flag]
+            # Slice the Triangle from the first to the last development period with data.
+            obj = self.iloc[..., min(positions) : max(positions) + 1]
             obj = cast("TriangleProtocol", cast(object, obj))
             # Slice the triangle by the origin periods that have data.
             return obj[(self.origin >= min_odim) & (self.origin <= max_odim)]

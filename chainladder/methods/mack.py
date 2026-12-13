@@ -2,7 +2,6 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import numpy as np
-import pandas as pd
 from chainladder.methods import Chainladder
 
 
@@ -312,7 +311,7 @@ class MackChainladder(Chainladder):
         avg = {"regression": 0, "volume": 1, "simple": 2}
         avg = [avg.get(item, item) for item in X.average_]
         val = xp.broadcast_to(xp.array(avg + [avg[-1]]), X.shape)
-        weight = xp.sqrt(full.values[..., : len(X.ddims)] ** (2 - val))
+        weight = xp.sqrt(xp.abs(full.values[..., : len(X.ddims)]) ** (2 - val))
         obj.values = X.sigma_.values / num_to_nan(weight)
         w = lxp.concatenate(
             (X.w_, lxp.ones((val.shape[0], val.shape[1], val.shape[2], 1))), 3
@@ -482,7 +481,7 @@ class MackChainladder(Chainladder):
             out = obj.set_backend("numpy").sqrt().values[..., 0, -1]
         else:
             out = obj.sqrt().values[..., 0, -1]
-        return pd.DataFrame(out, index=obj.index, columns=obj.columns)
+        return obj._to_frame_2d(out)
 
     @property
     def cdr_std_err_(self):
@@ -581,7 +580,7 @@ class MackChainladder(Chainladder):
         """
         obj = self.X_
         out = np.sqrt(self._get_cdr_msep()[1])
-        return pd.DataFrame(out, index=obj.index, columns=obj.columns)
+        return obj._to_frame_2d(out)
 
     def _get_cdr_msep(self):
         """

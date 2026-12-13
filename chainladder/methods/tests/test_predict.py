@@ -98,6 +98,102 @@ def test_bs_random_state_predict(clrd):
     )
 
 
+def test_predict_carries_process_variance(raa):
+    """
+    Predict on a bootstrapped triangle carries fit's process variance.
+
+    Regression test for #1639: predict() used to return point estimates
+    while fit() added simulated process variance, so the predicted
+    ultimate had a smaller IBNR spread than the fitted one.
+    """
+    sims = cl.BootstrapODPSample(n_sims=2000, random_state=42).fit_transform(raa)
+
+    def sd(ult):
+        return float(np.std((ult - sims.latest_diagonal).sum("origin").values))
+
+    model = cl.Chainladder().fit(sims)
+    fit_sd = sd(model.ultimate_)
+    fit_ult = model.ultimate_.values.copy()
+    pred = model.predict(sims)
+    # predict() must carry the same process variance as fit()
+    assert sd(pred.ultimate_) == pytest.approx(fit_sd, rel=1e-12)
+    assert np.allclose(pred.ultimate_.values, model.ultimate_.values, equal_nan=True)
+    # ... and must not mutate the fitted model
+    assert np.allclose(model.ultimate_.values, fit_ult, equal_nan=True)
+    # VotingChainladder inherits it through predict()
+    vot = cl.VotingChainladder([("a", cl.Chainladder()), ("b", cl.Chainladder())]).fit(
+        sims
+    )
+    assert sd(vot.ultimate_) == pytest.approx(fit_sd, rel=1e-12)
+    # Control: a plain triangle has no process variance to carry, so
+    # predict() still matches fit() exactly.
+    plain = cl.Chainladder().fit(raa)
+    assert np.allclose(
+        plain.predict(raa).ultimate_.values, plain.ultimate_.values, equal_nan=True
+    )
+    assert plain.predict(raa).process_variance_ is None
+
+
+def test_predict_subset_of_simulations_keeps_shape(raa):
+    """
+    Predict on a subset of simulations keeps the subset's shape.
+
+    The subset carries the sample's process variance settings, so
+    predict() draws process variance over the subset's own rows (#1703).
+    """
+    sims = cl.BootstrapODPSample(n_sims=2000, random_state=42).fit_transform(raa)
+    model = cl.Chainladder().fit(sims)
+    sub = sims.iloc[:5]
+    pred = model.predict(sub)
+    assert pred.ultimate_.shape == (5, 1, 10, 1)
+    assert len(pred.ultimate_.index) == 5
+    assert pred.process_variance_ is not None
+    assert np.allclose(
+        pred.full_triangle_.values[..., -1:], pred.ultimate_.values, equal_nan=True
+    )
+
+
+def test_benktander_predict_carries_process_variance(genins):
+    """
+    Benktander predict() carries the same process variance as fit().
+
+    Same missing-variance bug as Chainladder.predict (#1639).
+    """
+    boot = cl.BootstrapODPSample(n_sims=2000, random_state=42).fit_transform(genins)
+    w = boot.latest_diagonal * 0 + 1
+
+    def sd(ult):
+        return float(np.std((ult - boot.latest_diagonal).sum("origin").values))
+
+    bk = cl.Benktander(apriori=1.0, n_iters=2).fit(boot, sample_weight=w)
+    fit_sd = sd(bk.ultimate_)
+    pred = bk.predict(boot, sample_weight=w)
+    assert sd(pred.ultimate_) == pytest.approx(fit_sd, rel=1e-12)
+    assert np.allclose(pred.ultimate_.values, bk.ultimate_.values, equal_nan=True)
+    assert pred.process_variance_ is not None
+
+
+def test_bornhuetterferguson_predict_carries_process_variance(raa):
+    """
+    BornhuetterFerguson predict() carries the same process variance as fit().
+
+    BornhuetterFerguson reaches Benktander.predict through super(),
+    so it inherits the #1639 fix there.
+    """
+    sims = cl.BootstrapODPSample(n_sims=2000, random_state=42).fit_transform(raa)
+    exposure = sims.latest_diagonal * 0 + 40000
+
+    def sd(ult):
+        return float(np.std((ult - sims.latest_diagonal).sum("origin").values))
+
+    bf = cl.BornhuetterFerguson(apriori=0.5).fit(sims, sample_weight=exposure)
+    fit_sd = sd(bf.ultimate_)
+    pred = bf.predict(sims, sample_weight=exposure)
+    assert sd(pred.ultimate_) == pytest.approx(fit_sd, rel=1e-12)
+    assert np.allclose(pred.ultimate_.values, bf.ultimate_.values, equal_nan=True)
+    assert pred.process_variance_ is not None
+
+
 def test_basic_transform(raa):
     cl.Development().fit_transform(raa)
     cl.ClarkLDF().fit_transform(raa)
@@ -423,3 +519,46 @@ def test_odd_shaped_triangle():
         .sum()
     )
     assert abs(ult1 - ult2) < 1e-5
+
+
+def test_fit_and_predict_agree_one_age_short(raa):
+    """A pattern one age short of X gets the same ultimates on both paths (#1666)."""
+    current = raa[raa.origin < "1990"]
+    prior = raa
+    pred = cl.Chainladder().fit(prior).predict(current)
+    fit = cl.Chainladder().fit(cl.Development().fit(prior).transform(current))
+    pred_ult = pred.ultimate_.set_backend("numpy").values
+    fit_ult = fit.ultimate_.set_backend("numpy").values
+    assert np.allclose(fit_ult[0, 0, :3, -1].round(), [18834, 16858, 24083])
+    assert np.allclose(pred_ult, fit_ult, equal_nan=False)
+
+
+def test_predict_raises_when_pattern_too_short(raa):
+    current = raa[raa.origin < "1990"]
+    prior = raa[raa.valuation < "1989"]
+    with pytest.raises(ValueError, match="exceed those available in model"):
+        cl.Chainladder().fit(prior).predict(current)
+
+
+def test_fit_raises_when_pattern_too_short(raa):
+    """Transform then fit raises instead of returning NaN (#1666)."""
+    current = raa[raa.origin < "1990"]
+    prior = raa[raa.valuation < "1990"]
+    X = cl.Development().fit(prior).transform(current)
+    with pytest.raises(ValueError, match="exceed those available in model"):
+        cl.Chainladder().fit(X)
+
+
+def test_full_triangle_keeps_the_simulated_path(genins):
+    """
+    full_triangle_ after a bootstrap fit is the path fit simulated (#1667).
+
+    Every future cell carries process variance, as in Shapland and Leong,
+    and predict on the fitted triangles returns the same path.
+    """
+    sims = cl.BootstrapODPSample(n_sims=50, random_state=42).fit_transform(genins)
+    model = cl.Chainladder().fit(sims)
+    full = model.full_triangle_
+    assert np.allclose(full.values[0, 0, -1, 1:4].round(), [1231064, 2056950, 2844350])
+    assert np.allclose(full.values[..., -1:], model.ultimate_.values)
+    assert full.equals(model.predict(sims).full_triangle_)

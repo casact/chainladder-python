@@ -60,6 +60,59 @@ def test_to_frame_unusual(clrd):
     assert (a == b).all().all()
 
 
+def test_to_frame_2d(raa, clrd):
+    """
+    _to_frame_2d frames a 2D array by the Triangle's keys and value columns.
+
+    Unlike to_frame, which lays the Triangle out by origin and development
+    and fills NaN with 0, this keeps the (key,) tuple index — including
+    integer keys such as a bootstrap sample's Simulation_#, where passing
+    the Triangle index DataFrame straight to pd.DataFrame raises
+    ValueError — and preserves NaN.
+    """
+    out = raa._to_frame_2d(np.array([[42.0]]))
+    assert list(out.index) == [("Total",)]
+    assert list(out.columns) == ["values"]
+    np.testing.assert_array_equal(out.values, [[42.0]])
+
+    lob = clrd["CumPaidLoss"].groupby("LOB").sum()
+    values = np.arange(6, dtype=float).reshape(6, 1)
+    out = lob._to_frame_2d(values)
+    assert list(out.index) == [
+        (label,)
+        for label in ["comauto", "medmal", "othliab", "ppauto", "prodliab", "wkcomp"]
+    ]
+    assert list(out.columns) == ["CumPaidLoss"]
+    np.testing.assert_array_equal(out.values, values)
+
+    sims = cl.BootstrapODPSample(n_sims=5, random_state=42).fit_transform(raa)
+    values = np.array([[np.nan], [1.0], [2.0], [3.0], [4.0]])
+    out = sims._to_frame_2d(values)
+    assert list(out.index) == [(i,) for i in range(5)]
+    assert list(out.columns) == ["values"]
+    assert np.isnan(out.values[0, 0])
+    np.testing.assert_array_equal(out.values[1:], values[1:])
+
+    lob_all = clrd.groupby("LOB").sum()
+    values = np.arange(36, dtype=float).reshape(6, 6)
+    out = lob_all._to_frame_2d(values)
+    assert out.shape == (6, 6)
+    assert list(out.index) == [
+        (label,)
+        for label in ["comauto", "medmal", "othliab", "ppauto", "prodliab", "wkcomp"]
+    ]
+    assert list(out.columns) == list(lob_all.columns)
+    np.testing.assert_array_equal(out.values, values)
+
+    empty = lob.iloc[:0]
+    out = empty._to_frame_2d(np.empty((0, 1)))
+    assert out.shape == (0, 1)
+    assert list(out.columns) == ["CumPaidLoss"]
+
+    with pytest.raises(ValueError, match="expects a 2D array"):
+        raa._to_frame_2d(np.zeros(1))
+
+
 def test_link_ratio(raa, atol):
     assert (
         raa.link_ratio * raa.iloc[:, :, :-1, :-1].values - raa.values[:, :, :-1, 1:]
@@ -4009,3 +4062,59 @@ def test_clrd_samples_one_row_per_cell() -> None:
     """
     assert cl.load_sample("clrd", duplicates="raise").shape[0] == 779
     assert cl.load_sample("clrd2025", duplicates="raise").shape[0] == 772
+
+
+@pytest.mark.parametrize(
+    "date",
+    [
+        "1988",
+        1988,
+        "1988Q4",
+        "1988-12",
+        "1988-12-31",
+        pd.Timestamp("1988-12-31"),
+        pd.Period("1988", freq="Y"),
+    ],
+)
+def test_as_of_keeps_the_named_period(raa, date) -> None:
+    """
+    ``as_of`` keeps the diagonal valued at the end of the named period, which
+    a ``valuation <=`` filter with the same date leaves out (#1608).
+    """
+    expected = raa[raa.valuation < "1989"]
+    result = raa.as_of(date)
+    assert result.shape == (1, 1, 8, 8)
+    assert result.valuation_date == expected.valuation_date
+    assert result.equals(expected)
+
+
+def test_as_of_inside_a_period_stops_at_the_previous_one(raa) -> None:
+    """On an annual triangle a date inside 1988 stops at the end of 1987."""
+    result = raa.as_of("1988-06-30")
+    assert result.shape == (1, 1, 7, 7)
+    assert result.equals(raa[raa.valuation < "1988"])
+
+
+def test_as_of_quarterly(qtr) -> None:
+    """A quarter and its last day give the same quarterly slice."""
+    expected = qtr[qtr.valuation < "1995-07-01"]
+    assert qtr.as_of("1995Q2").equals(expected)
+    assert qtr.as_of("1995-06-30").equals(expected)
+    assert qtr.as_of("1995-06-30").valuation_date == expected.valuation_date
+
+
+def test_as_of_latest_valuation_returns_the_whole_triangle(raa) -> None:
+    assert raa.as_of(raa.valuation_date).equals(raa)
+    assert raa.as_of("2030").equals(raa)
+
+
+def test_as_of_before_the_first_valuation_raises(raa) -> None:
+    with pytest.raises(ValueError):
+        raa.as_of("1980")
+
+
+def test_valuation_strict_filter_keeps_the_previous_year(raa) -> None:
+    """``tri[tri.valuation < "1989"]`` keeps everything valued through 1988."""
+    result = raa[raa.valuation < "1989"]
+    assert result.shape == (1, 1, 8, 8)
+    assert result.valuation_date.strftime("%Y-%m-%d") == "1988-12-31"

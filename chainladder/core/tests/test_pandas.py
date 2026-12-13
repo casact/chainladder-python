@@ -79,11 +79,15 @@ def test_triangle_aggregation_dispatch(raa, monkeypatch, method):
     aggregate = Mock()
     monkeypatch.setattr(triangle_pandas, "_triangle_aggregate", aggregate)
 
-    result = getattr(raa, method)("origin", "arg", keepdims=True, auto_sparse=False)
+    args = [0.25, "origin", "arg"] if method == "quantile" else ["origin", "arg"]
+    result = getattr(raa, method)(*args, keepdims=True, auto_sparse=False)
 
     backend_method = "nan" + method
+    backend_args = (
+        ["origin", 0.25, "arg"] if method == "quantile" else ["origin", "arg"]
+    )
     aggregate.assert_called_once_with(
-        raa, backend_method, "origin", "arg", keepdims=True, auto_sparse=False
+        raa, backend_method, *backend_args, keepdims=True, auto_sparse=False
     )
     assert result is aggregate.return_value
 
@@ -158,6 +162,33 @@ def test_triangle_aggregation_values(clrd, method, axis):
         result.set_backend("numpy").values, expected, equal_nan=True
     )
     assert triangle.equals(before)
+
+
+def test_quantile_takes_q_as_first_positional_argument(clrd):
+    triangle = clrd.iloc[13:15, :2, :5, :5]
+    expected = triangle.quantile(q=0.5, axis="index", keepdims=True)
+
+    result = triangle.quantile(0.5, axis="index", keepdims=True)
+
+    assert result.shape == expected.shape
+    np.testing.assert_allclose(
+        result.set_backend("numpy").values,
+        expected.set_backend("numpy").values,
+        equal_nan=True,
+    )
+
+
+def test_quantile_defaults_to_the_median(clrd):
+    triangle = clrd.iloc[13:15, :2, :5, :5]
+
+    result = triangle.quantile(axis="index", keepdims=True)
+    expected = triangle.median(axis="index", keepdims=True)
+
+    np.testing.assert_allclose(
+        result.set_backend("numpy").values,
+        expected.set_backend("numpy").values,
+        equal_nan=True,
+    )
 
 
 @pytest.mark.parametrize("axis", range(4))
@@ -486,8 +517,12 @@ def test_sparse_transforms_do_not_densify(
         patch.setattr(type(triangle.values), "todense", reject_densification)
         cumulative = triangle.cumsum(axis="development", auto_sparse=False)
         difference = triangle.diff(axis="development", auto_sparse=False)
+        grouped = triangle.groupby(
+            ["a", "a", "b", "a", "b", "b", "a", "b", "a", "b"], axis=2
+        ).cumsum(auto_sparse=False)
 
-    assert cumulative.array_backend == difference.array_backend == "sparse"
+    assert cumulative.array_backend == difference.array_backend == grouped.array_backend
+    assert grouped.array_backend == "sparse"
 
 
 def test_groupby_cumsum(clrd: Triangle) -> None:
@@ -516,14 +551,17 @@ def test_groupby_cumsum(clrd: Triangle) -> None:
 
 
 @pytest.mark.parametrize("axis", [1, 2, 3])
-def test_groupby_cumsum_other_axes(clrd: Triangle, axis: Literal[1, 2, 3]) -> None:
+@pytest.mark.parametrize("groups", [["a", "b", "a", "b"], ["a", "a", "b", "a", "b"]])
+def test_groupby_cumsum_other_axes(
+    clrd: Triangle, axis: Literal[1, 2, 3], groups: list[str]
+) -> None:
     """Group along the columns, origin and development axes as well."""
-    triangle = clrd.iloc[13:16, :4, -4:, :4]
-    groups = ["a", "b", "a", "b"]
+    size = len(groups)
+    triangle = clrd.iloc[13:16, :size, -size:, :size]
     values = _numpy_values(triangle)
     mask = _triangle_mask(triangle)
     expected = np.empty_like(values)
-    for positions in ([0, 2], [1, 3]):
+    for positions in pd.Series(groups).groupby(groups).indices.values():
         indexer = [slice(None)] * axis + [positions]
         # The group keeps only its own origins or developments of the mask.
         group_mask = mask[tuple(indexer[2:])]

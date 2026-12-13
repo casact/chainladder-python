@@ -214,7 +214,7 @@ class BarnettZehnwirth(TweedieGLM):
         backend = "cupy" if X.array_backend == "cupy" else "numpy"
         triangle_ml.is_cumulative = False
         X_new.ldf_ = triangle_ml.exp().incr_to_cum().link_ratio.set_backend(backend)
-        X_new.ldf_.valuation_date = pd.to_datetime(options.ULT_VAL)
+        X_new.ldf_.valuation_date = pd.Timestamp(options.ULT_VAL)
         X_new._set_slicers()
         X_new.predicted_data_ = predicted_data
         return X_new

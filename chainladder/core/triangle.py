@@ -129,7 +129,10 @@ class Triangle(TriangleBase):
     virtual_columns: Series
         Represents the subset of columns of the triangle that are virtual.
     valuation: DatetimeIndex
-        Represents all valuation dates of each cell in the Triangle.
+        Represents all valuation dates of each cell in the Triangle. Each date
+        falls at the end of its period, so ``tri[tri.valuation <= "1988-12-31"]``
+        leaves out the cells valued at the end of 1988. Use :meth:`as_of` to
+        keep them.
     origin_grain: str
         The grain of the origin vector ('Y', 'S', 'Q', 'M')
     development_grain: str
@@ -713,7 +716,7 @@ class Triangle(TriangleBase):
 
         if (
             len(check_origin) != len(self.odims)
-            and pd.to_datetime(options.ULT_VAL) != self.valuation_date
+            and pd.Timestamp(options.ULT_VAL) != self.valuation_date
             and not self.is_pattern
         ):
             self.odims: np.ndarray = check_origin
@@ -923,7 +926,7 @@ class Triangle(TriangleBase):
         --------
         Annual-grain development on a loss Triangle is reported as month lags.
 
-        .. testsetup:
+        .. testsetup::
 
             import chainladder as cl
 
@@ -989,8 +992,20 @@ class Triangle(TriangleBase):
         -------
         Styler
             A Styler wrapping this Triangle's frame representation.
+
+        Raises
+        ------
+        AttributeError
+            If jinja2 is not installed. AttributeError lets ``hasattr`` report
+            the accessor as missing, as pandas does for ``DataFrame.style``.
         """
-        from chainladder.core.style import Styler
+        try:
+            from chainladder.core.style import Styler
+        except ImportError as err:
+            raise AttributeError(
+                "The '.style' accessor requires jinja2. Install it with "
+                "pip install jinja2 or conda install jinja2."
+            ) from err
 
         return Styler(self)
 
@@ -1128,6 +1143,7 @@ class Triangle(TriangleBase):
         A loss Triangle is not a pattern.
 
         .. testsetup::
+
             import chainladder as cl
 
         .. testcode::
@@ -1135,7 +1151,7 @@ class Triangle(TriangleBase):
             tr = cl.load_sample('ukmotor')
             print(tr.is_pattern)
 
-        .. testoutput:
+        .. testoutput::
 
             False
 
@@ -1305,6 +1321,66 @@ class Triangle(TriangleBase):
         )
         return obj
 
+    def as_of(self, date) -> Triangle:
+        """
+        Keep every cell valued on or before the end of the period that ``date``
+        names.
+
+        ``tri[tri.valuation <= "1988-12-31"]`` leaves out the cells valued at
+        the end of 1988. ``tri.as_of("1988-12-31")`` keeps them.
+
+        Parameters
+        ----------
+        date : str, int, pandas.Period or date-like
+            The period to stop at.
+
+            - ``"1988"`` or ``1988``: the year 1988
+            - ``"1988Q2"``: a quarter
+            - ``"1988-06"``: a month
+            - ``"1988-06-30"``: a day
+            - ``pandas.Period``: that period
+            - ``Timestamp``, ``datetime``, ``date`` or ``numpy.datetime64``:
+              its whole day
+
+        Returns
+        -------
+        Triangle
+
+        Raises
+        ------
+        ValueError
+            If ``date`` cannot be parsed, or if no cell is valued by then.
+
+        Examples
+        --------
+
+        .. testsetup::
+
+            import chainladder as cl
+
+        .. testcode::
+
+            raa = cl.load_sample("raa")
+            print(raa.as_of("1988"))
+
+        .. testoutput::
+
+                      12       24       36       48       60       72       84       96
+            1981  5012.0   8269.0  10907.0  11805.0  13539.0  16181.0  18009.0  18608.0
+            1982   106.0   4285.0   5396.0  10666.0  13782.0  15599.0  15496.0      NaN
+            1983  3410.0   8992.0  13873.0  16141.0  18735.0  22214.0      NaN      NaN
+            1984  5655.0  11555.0  15766.0  21266.0  23425.0      NaN      NaN      NaN
+            1985  1092.0   9565.0  15836.0  22169.0      NaN      NaN      NaN      NaN
+            1986  1513.0   6445.0  11702.0      NaN      NaN      NaN      NaN      NaN
+            1987   557.0   4020.0      NaN      NaN      NaN      NaN      NaN      NaN
+            1988  1351.0      NaN      NaN      NaN      NaN      NaN      NaN      NaN
+        """
+        if isinstance(date, (str, int, np.integer, pd.Period)):
+            period = pd.Period(date)
+        else:
+            period = pd.Period(pd.Timestamp(date), freq="D")
+        return self[self.valuation <= period.end_time]
+
     @property
     def link_ratio(self) -> Triangle:
         """
@@ -1331,13 +1407,13 @@ class Triangle(TriangleBase):
 
         .. testoutput::
 
-                 12-24     24-36     36-48     48-60     60-72    72-84
-        2007  1.915694  1.336902  1.190391  1.098935  1.049902  1.02753
-        2008  1.925269  1.295729  1.118225  1.085655  1.051911      NaN
-        2009  1.902870  1.234826  1.148734  1.105317       NaN      NaN
-        2010  1.804424  1.261032  1.135066       NaN       NaN      NaN
-        2011  1.902892  1.293782       NaN       NaN       NaN      NaN
-        2012  1.891415       NaN       NaN       NaN       NaN      NaN
+                     12-24     24-36     36-48     48-60     60-72    72-84
+            2007  1.915694  1.336902  1.190391  1.098935  1.049902  1.02753
+            2008  1.925269  1.295729  1.118225  1.085655  1.051911      NaN
+            2009  1.902870  1.234826  1.148734  1.105317       NaN      NaN
+            2010  1.804424  1.261032  1.135066       NaN       NaN      NaN
+            2011  1.902892  1.293782       NaN       NaN       NaN      NaN
+            2012  1.891415       NaN       NaN       NaN       NaN      NaN
 
         Each cell is the ratio of the cumulative value at the next development
         period to the value at the current period. ``link_ratio`` carries
@@ -1376,7 +1452,7 @@ class Triangle(TriangleBase):
 
         .. testsetup::
 
-            import chainladder cl
+            import chainladder as cl
 
         .. testcode::
 
@@ -2023,7 +2099,12 @@ class Triangle(TriangleBase):
             )
 
             if obj.is_cumulative:
-                obj = obj.iloc[..., d]
+                # Keeping every step-th age is how a cumulative triangle moves to a coarser
+                # development grain, so this pick may be a stepped slice.
+                # noinspection PyProtectedMember
+                obj = obj.iloc.get_idx(
+                    obj.iloc._normalize_index((..., d)), allow_gaps=True
+                )
             else:
                 ddims = obj.ddims[d]
                 d2 = [d[0]] * (d[0] + 1) + list(np.repeat(np.array(d[1:]), step))
