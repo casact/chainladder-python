@@ -7,17 +7,21 @@ import copy
 import dill
 import json
 import os
+import warnings
 import numpy as np
 import pandas as pd
 
 from chainladder import __dt64_unit__, __dt64_dtype__
+from chainladder._config.deprecation import _deprecated_rename
 from chainladder.utils.sparse import sp
 from chainladder.utils.data._manifest import SAMPLES
+from chainladder._config.deprecation import _deprecated_rename_argument
+
 from io import StringIO
 from patsy import dmatrix  # noqa
 from sklearn.base import BaseEstimator, TransformerMixin
 
-from typing import Union, Optional, TYPE_CHECKING
+from typing import Literal, Union, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from chainladder import Triangle, MethodBase, Pipeline
@@ -30,7 +34,8 @@ if TYPE_CHECKING:
 
 
 def load_sample(key: str, *args, **kwargs) -> Triangle:
-    """Function to load a dataset already included in the chainladder package. These consist of CSV
+    """
+    Function to load a dataset already included in the chainladder package. These consist of CSV
     files located in the repository directory chainladder/utils/data.
 
     Parameters
@@ -107,23 +112,23 @@ def load_sample(key: str, *args, **kwargs) -> Triangle:
     # column names already present in the tests and the sample-data docs.
     config: dict = SAMPLES[key.lower()]
     origin = config["origin"]
-    development = config["development"]
+    valuation = config["valuation"]
     index = config["index"]
     columns = config["columns"]
     cumulative = config["cumulative"]
 
-    development_format = config.get("development_format", None)
+    valuation_format = config.get("valuation_format", None)
 
     df = pd.read_csv(filepath_or_buffer=dataset_path)
 
     return Triangle(
         data=df,
         origin=origin,
-        development=development,
+        valuation=valuation,
         index=index,
         columns=columns,
         cumulative=cumulative,
-        development_format=development_format,
+        valuation_format=valuation_format,
         *args,
         **kwargs,
     )
@@ -140,7 +145,10 @@ _GRAIN_LABELS: dict = {
 
 
 def list_samples(include_grain: bool = True) -> DataFrame:
-    """List the sample datasets bundled with the chainladder package.
+    """
+    List the sample datasets bundled with the chainladder package.
+
+    See :ref:`here <sample_data:sample_data>` for the full list.
 
     The returned table is driven by the sample-dataset manifest
     (``chainladder/utils/data/_manifest.py``), the same source
@@ -197,7 +205,8 @@ def list_samples(include_grain: bool = True) -> DataFrame:
 
 
 def read_pickle(path):
-    """Load an object serialized with ``to_pickle`` (``dill`` format).
+    """
+    Load an object serialized with ``to_pickle`` (``dill`` format).
 
     Parameters
     ----------
@@ -247,18 +256,24 @@ def read_pickle(path):
         return dill.load(pkl)
 
 
+@_deprecated_rename_argument("development", "valuation", remove_in_version="v2.0")
+@_deprecated_rename_argument(
+    "development_format", "valuation_format", remove_in_version="v2.0", stacklevel=3
+)
 def read_csv(
     filepath_or_buffer: FilePath | ReadCsvBuffer[bytes] | ReadCsvBuffer[str],
     origin: Optional[str | list] = None,
-    development: Optional[str | list] = None,
+    valuation: Optional[str | list] = None,
     columns: Optional[str | list] = None,
     index: Optional[str | list] = None,
     origin_format: Optional[str] = None,
-    development_format: Optional[str] = None,
+    valuation_format: Optional[str] = None,
     cumulative: Optional[bool] = None,
-    array_backend: str = None,
+    array_backend: Optional[str] = None,
     pattern=False,
     trailing: bool = True,
+    age: Optional[str] = None,
+    duplicates: Literal["sum", "raise", "warn"] = "sum",
     *args,
     **kwargs,
 ) -> Triangle:
@@ -278,8 +293,11 @@ def read_csv(
     origin: str or list
          A representation of the accident, reporting or more generally the
          origin period of the triangle that will map to the Origin dimension
-    development: str or list
-        A representation of the development/valuation periods of the triangle
+    valuation: str or list
+        A representation of the valuation dates of the triangle
+        that will map to the Development dimension
+    age: str
+        A representation of the development ages (in months) of the triangle
         that will map to the Development dimension
     columns: str or list
         A representation of the numeric data of the triangle that will map to
@@ -291,7 +309,7 @@ def read_csv(
     origin_format: optional str
         A string representation of the date format of the origin arg. If
         omitted then date format will be inferred by pandas.
-    development_format: optional str
+    valuation_format: optional str
         A string representation of the date format of the development arg. If
         omitted then date format will be inferred by pandas.
     cumulative: bool
@@ -303,6 +321,9 @@ def read_csv(
         ensure the most recent origin period is a full period and the oldest
         origin is partial. If full origin periods are present in the data, then
         trailing has no effect.
+    duplicates: {'sum', 'raise', 'warn'}, default 'sum'
+        What to do when more than one row falls in the same triangle cell:
+        ``'sum'``, ``'raise'`` or ``'warn'``. See :class:`~chainladder.Triangle`.
     """
 
     from chainladder import Triangle
@@ -317,22 +338,25 @@ def read_csv(
     local_triangle = Triangle(
         data=local_dataframe,
         origin=origin,
-        development=development,
+        valuation=valuation,
+        age=age,
         columns=columns,
         index=index,
         origin_format=origin_format,
-        development_format=development_format,
+        valuation_format=valuation_format,
         cumulative=cumulative,
         array_backend=array_backend,
         pattern=pattern,
         trailing=trailing,
+        duplicates=duplicates,
     )
 
     return local_triangle
 
 
 def read_json(json_str, array_backend=None):
-    """Deserialize JSON produced by ``to_json`` (triangle, estimator, or pipeline).
+    """
+    Deserialize JSON produced by ``to_json`` (triangle, estimator, or pipeline).
 
     Examples
     --------
@@ -369,13 +393,11 @@ def read_json(json_str, array_backend=None):
         array_backend = options.ARRAY_BACKEND
     json_dict = json.loads(json_str)
     if type(json_dict) is list:
-        import chainladder as cl
-
         return Pipeline(
             steps=[
                 (
                     item["name"],
-                    cl.__dict__[item["__class__"]]().set_params(**item["params"]),
+                    _estimator_from_json(item["__class__"], item["params"]),
                 )
                 for item in json_dict
             ]
@@ -391,7 +413,7 @@ def read_json(json_str, array_backend=None):
         tri = Triangle(
             y,
             origin="origin",
-            development="development",
+            valuation="development",
             index=index,
             columns=columns,
             pattern=json.loads(j["metadata"])["is_pattern"],
@@ -413,18 +435,33 @@ def read_json(json_str, array_backend=None):
                 if len(df.columns) == 1:
                     df = df.iloc[:, 0]
                 setattr(tri, k, df)
+        if isinstance(tri.index, pd.Series):
+            tri.index = tri.index.to_frame()
         if array_backend:
             return tri.set_backend(array_backend)
         else:
             return tri
     else:
-        import chainladder as cl
+        return _estimator_from_json(json_dict["__class__"], json_dict["params"])
 
-        return cl.__dict__[json_dict["__class__"]]().set_params(**json_dict["params"])
+
+def _estimator_from_json(class_name, params):
+    """
+    Build the chainladder estimator named ``class_name`` with ``params`` and
+    check the parameter values it can check without a triangle.
+    """
+    import chainladder as cl
+
+    estimator = cl.__dict__[class_name]().set_params(**params)
+    # Only estimators with parameter checks define the hook.
+    if hasattr(estimator, "_check_param_values"):
+        estimator._check_param_values()
+    return estimator
 
 
 def _origin_periods(index, grain):
-    """Bucket a DatetimeIndex into origin periods of the given Triangle grain.
+    """
+    Bucket a DatetimeIndex into origin periods of the given Triangle grain.
 
     ``DatetimeIndex.to_period`` covers "Y", "Q" and "M" directly. It has no
     semiannual frequency, and "2Q" does not stand in for one. The multiple is
@@ -460,7 +497,8 @@ def parallelogram_olf(
     vertical_line=False,
     cumulative=False,
 ):
-    """Parallelogram approach to on-leveling.
+    """
+    Parallelogram approach to on-leveling.
 
     When ``cumulative`` is False (default), ``values`` are incremental rate
     changes expressed as decimals (0-centric, e.g. 0.05 for +5%). When True,
@@ -509,12 +547,13 @@ def parallelogram_olf(
             level.values[np.clip(pos, 0, None)], index=date_idx
         )
     else:
-        rate_changes = pd.Series(np.array(values), np.array(dates)).reindex(
-            date_idx, fill_value=0
-        )
-        cum_rate_changes = pd.Series(
-            np.cumprod(1 + rate_changes.values), rate_changes.index
-        )
+        rate_changes = pd.Series(np.array(values), np.array(dates)).sort_index()
+        levels = np.cumprod(1 + rate_changes.values)
+        # Honor effective dates between grid points, as in cumulative mode.
+        # Before the first change the rate level is 1; after it, use all
+        # changes effective on or before the current grid point.
+        pos = np.searchsorted(rate_changes.index.values, date_idx.values, side="right")
+        cum_rate_changes = pd.Series(np.r_[1.0, levels][pos], index=date_idx)
     crl = cum_rate_changes.iloc[-1]
 
     rolling_num_base = {
@@ -581,7 +620,8 @@ def concat(
     ignore_index: bool = False,
     sort: bool = False,
 ):
-    """Concatenate Triangle objects along a particular axis.
+    """
+    Concatenate Triangle objects along a particular axis.
 
     Parameters
     ----------
@@ -681,31 +721,67 @@ def concat(
             if list(objs[num].columns) != all_columns:
                 objs[num] = objs[num][all_columns]
     objs = set_common_backend(objs)
-    mapper = {0: "kdims", 1: "vdims", 2: "odims", 3: "ddims"}
-    for k in mapper.keys():
-        if k != axis and k != 1:  # All non-concat axes must be identical
-            a = np.array([getattr(obj, mapper[k]) for obj in objs])
-            assert np.all(a == a[0])
-        else:  # All elements of concat axis must be unique
-            if ignore_index:
-                new_axis = np.arange(
-                    np.sum([len(getattr(obj, mapper[axis])) for obj in objs])
+    if axis != 0:
+        for obj in objs[1:]:
+            assert (
+                list(obj.index.columns) == list(objs[0].index.columns)
+                and obj.index.shape == objs[0].index.shape
+                and bool(
+                    (
+                        (obj.index.values == objs[0].index.values)
+                        | (pd.isna(obj.index.values) & pd.isna(objs[0].index.values))
+                    ).all()
                 )
-                new_axis = new_axis[:, None] if axis == 0 else new_axis
-            else:
-                new_axis = np.concatenate([getattr(obj, mapper[axis]) for obj in objs])
-            if axis == 0:
-                assert len(pd.DataFrame(new_axis).drop_duplicates()) == len(new_axis)
-            else:
-                assert len(new_axis) == len(set(new_axis))
+            )
+    if axis != 2:
+        a = np.array([obj.odims for obj in objs])
+        assert np.all(a == a[0])
+    if axis != 3:
+        a = np.array([obj.ddims for obj in objs])
+        assert np.all(a == a[0])
+
     out = copy.deepcopy(objs[0])
     out.values = xp.concatenate([obj.values for obj in objs], axis=axis)
-    setattr(out, mapper[axis], new_axis)
-    if ignore_index and axis == 0:
-        out.key_labels = ["Index"]
+
+    if axis == 0:
+        if ignore_index:
+            new_axis = np.arange(sum([len(obj.index) for obj in objs]))[:, None]
+            out.index = pd.DataFrame(new_axis, columns=["Index"])
+            out.key_labels = ["Index"]
+        else:
+            new_axis = pd.concat([obj.index for obj in objs], ignore_index=True)
+            assert len(new_axis.drop_duplicates()) == len(new_axis)
+            out.index = new_axis
+            out.key_labels = list(new_axis.columns)
+    elif axis == 1:
+        if ignore_index:
+            new_axis = pd.Index(
+                np.arange(sum([len(obj.columns) for obj in objs])), name="columns"
+            )
+        else:
+            new_axis = pd.Index(
+                np.concatenate([obj.columns for obj in objs]), name="columns"
+            )
+            assert len(new_axis) == len(set(new_axis))
+        out.columns = new_axis
+    elif axis == 2:
+        if ignore_index:
+            new_axis = np.arange(sum([len(obj.odims) for obj in objs]))
+        else:
+            new_axis = np.concatenate([obj.odims for obj in objs])
+            assert len(new_axis) == len(set(new_axis))
+        out.odims = new_axis
+    elif axis == 3:
+        if ignore_index:
+            new_axis = np.arange(sum([len(obj.ddims) for obj in objs]))
+        else:
+            new_axis = np.concatenate([obj.ddims for obj in objs])
+            assert len(new_axis) == len(set(new_axis))
+        out.ddims = new_axis
+        if out.ddims.dtype == __dt64_dtype__ and type(out.ddims) is np.ndarray:
+            out.ddims = pd.DatetimeIndex(out.ddims)
+
     out.valuation_date = pd.Series([obj.valuation_date for obj in objs]).max()
-    if out.ddims.dtype == __dt64_dtype__ and type(out.ddims) is np.ndarray:
-        out.ddims = pd.DatetimeIndex(out.ddims)
     out._set_slicers()
     if sort:
         return out.sort_axis(axis)
@@ -762,7 +838,8 @@ def num_to_nan(arr: ArrayLike) -> ArrayLike:
 
 
 def minimum(x1, x2):
-    """Element-wise minimum of two triangles or a triangle and a scalar
+    """
+    Element-wise minimum of two triangles or a triangle and a scalar
     (delegates to ``Triangle.minimum``).
 
     Parameters
@@ -808,7 +885,8 @@ def minimum(x1, x2):
 
 
 def maximum(x1, x2):
-    """Element-wise maximum of two triangles or a triangle and a scalar
+    """
+    Element-wise maximum of two triangles or a triangle and a scalar
     (delegates to ``Triangle.maximum``).
 
     Parameters
@@ -860,7 +938,8 @@ def to_period(dateseries: pd.Series, freq: str):
 
 
 class PatsyFormula(BaseEstimator, TransformerMixin):
-    """A sklearn-style Transformer for patsy formulas.
+    """
+    A sklearn-style Transformer for patsy formulas.
 
     PatsyFormula allows for R-style formula preprocessing of the ``design_matrix``
     of a machine learning algorithm. It's particularly useful with the `DevelopmentML`
@@ -962,9 +1041,10 @@ class PatsyFormula(BaseEstimator, TransformerMixin):
 def model_diagnostics(
     model: Triangle | MethodBase | Pipeline,
     name: str | None = None,
-    groupby: str | list(str) | None = None,
+    groupby: str | list[str] | None = None,
 ) -> Triangle:
-    """A helper function that summarizes various vectors of an
+    """
+    A helper function that summarizes various vectors of an
     IBNR model as columns of a Triangle
 
     Parameters
@@ -1072,10 +1152,11 @@ def model_diagnostics(
     return concat(triangles, 0)
 
 
-def PTF_formula(  # noqa: N802
+def ptf_formula(
     alpha: list = None, gamma: list = None, iota: list = None, dgrain: int = 12
 ):
-    """Helper formula that builds a patsy formula string for the BarnettZehnwirth
+    """
+    Helper formula that builds a patsy formula string for the BarnettZehnwirth
     estimator.  Each axis's parameters can be grouped together. Groups of origin
     parameters (alpha) are set equal, and are specified by the first period in each bin.
     Groups of development (gamma) and valuation (iota) parameters are fit to
@@ -1109,6 +1190,16 @@ def PTF_formula(  # noqa: N802
     if formula_parts:
         return "+".join(formula_parts)
     return ""
+
+
+@_deprecated_rename("ptf_formula", version="0.11.0")
+def PTF_formula(  # noqa: N802
+    alpha: list = None, gamma: list = None, iota: list = None, dgrain: int = 12
+):
+    """
+    Deprecated alias for :func:`ptf_formula`.
+    """
+    return ptf_formula(alpha=alpha, gamma=gamma, iota=iota, dgrain=dgrain)
 
 
 def date_delta_adjustment(date: str) -> str:
@@ -1151,3 +1242,167 @@ def date_delta_adjustment(date: str) -> str:
     res: str = str(pd.Timestamp(date) - pd.Timedelta(1, unit=__dt64_unit__))
 
     return res
+
+
+def warn_exclusions_ignored(preserve):
+    """
+    Warn that an exclusion was not applied because ``preserve`` blocked it.
+
+    The four drop routines in ``DevelopmentBase`` and ``TriangleWeight`` all
+    reach the same dead end and said so in four copies of this text. The
+    wording is asserted by the test suite, so it is kept as it was.
+    """
+    if preserve == 1:
+        warning = (
+            "Some exclusions have been ignored. At least "
+            + str(preserve)
+            + " (use preserve = ...)"
+            + " link ratio(s) is required for development estimation."
+        )
+    else:
+        warning = (
+            "Some exclusions have been ignored. At least "
+            + str(preserve)
+            + " link ratio(s) is required for development estimation."
+        )
+    warnings.warn(warning)
+
+
+# Canonical ordering of Triangle dimensions.
+_axis_orders: tuple[str, ...] = ("index", "columns", "origin", "development")
+
+# Lookup mapping supporting integers (positive and negative) and string names.
+_axis_to_axis_number: dict[int | str, int] = {
+    **{i: i for i in range(4)},
+    **{i - 4: i for i in range(4)},
+    **{name: i for i, name in enumerate(_axis_orders)},
+}
+
+
+def _get_axis_number(axis: int | str) -> int:
+    """
+    Convert an axis name or integer (-4..3) to its canonical integer 0..3.
+
+    Parameters
+    ----------
+    axis : int or str
+        Axis name or integer representation.
+
+    Returns
+    -------
+    int
+        Canonical integer axis in 0..3.
+    """
+    if axis not in _axis_to_axis_number:
+        raise ValueError(
+            f"No axis named {axis} for object type Triangle. "
+            f"Valid axes are {_axis_orders} or integers 0..3."
+        )
+    return _axis_to_axis_number[axis]
+
+
+def _get_axis_name(axis: int | str) -> str:
+    """
+    Convert an axis name or integer to its canonical name.
+
+    Parameters
+    ----------
+    axis : int or str
+        Axis name or integer representation.
+
+    Returns
+    -------
+    str
+        Canonical axis name ('index', 'columns', 'origin', 'development').
+    """
+    return _axis_orders[_get_axis_number(axis)]
+
+
+class RandomStateMixin:
+    """
+    Seed handling shared by estimators that take a ``random_state`` parameter.
+
+    ``fit`` calls ``_record_random_state`` to store the seed its draws use as
+    ``random_state_``, and the draws get their generator from
+    ``_get_random_state``. The static helpers below build generators and
+    seeds, and code outside an estimator, such as the process-variance step
+    of ``BootstrapODPSample``, calls them through the class.
+    """
+
+    @staticmethod
+    def _check_random_state(
+        seed: int | np.random.RandomState | None, xp: ModuleType = np
+    ) -> np.random.RandomState:
+        """
+        Return a random number generator for ``seed`` on the array module ``xp``.
+
+        ``sklearn.utils.check_random_state`` handles the three accepted forms:
+        ``None`` gives the global ``np.random`` generator, an integer seeds a new
+        ``RandomState``, and a ``RandomState`` instance is returned as it is. It
+        serves numpy and every module without a ``random.RandomState`` of its own,
+        such as ``sparse``, whose draws numpy then makes. A module that has one,
+        such as cupy, gets a ``RandomState`` built from ``seed`` unless ``seed`` is
+        already one.
+        """
+        if xp is np or not hasattr(getattr(xp, "random", None), "RandomState"):
+            from sklearn.utils import check_random_state
+
+            return check_random_state(seed)
+        if isinstance(seed, xp.random.RandomState):
+            return seed
+        return xp.random.RandomState(seed)
+
+    @staticmethod
+    def _process_variance_seed(
+        seed: int | np.random.RandomState | None,
+    ) -> int | np.random.RandomState | None:
+        """
+        Return the seed for the process-variance draws that follow the draws
+        seeded by ``seed``.
+
+        An integer seed is offset by 1 so the two sets of draws differ, including
+        for seed 0. A ``RandomState`` instance or ``None`` is passed through.
+        """
+        if isinstance(seed, (int, np.integer)):
+            return int(seed) + 1
+        return seed
+
+    @staticmethod
+    def _record_seed(
+        seed: int | np.random.RandomState | None,
+    ) -> int | np.random.RandomState:
+        """
+        Return the seed a fit records as ``random_state_``.
+
+        For ``None``, one integer is drawn from the global ``np.random`` generator,
+        so ``np.random.seed`` still repeats a run and the drawn integer can be
+        passed back as ``random_state``. An integer or a ``RandomState`` instance
+        is returned as it is.
+        """
+        if seed is None:
+            return int(np.random.randint(np.iinfo(np.int32).max))
+        return seed
+
+    def _record_random_state(self, draws: bool = True) -> None:
+        """
+        Set ``random_state_`` from ``random_state``.
+
+        When ``draws`` is true, the seed comes from ``_record_seed``, which
+        draws an integer for ``None``. A fit that makes no random draws passes
+        ``draws=False`` and keeps ``random_state`` as it is.
+        """
+        self.random_state_ = (
+            self._record_seed(self.random_state) if draws else self.random_state
+        )
+
+    def _get_random_state(self, xp: ModuleType = np) -> np.random.RandomState:
+        """
+        Return a generator for the seed ``fit`` recorded, on the array module ``xp``.
+
+        Before a fit has recorded a seed, ``random_state`` is used. Draws made
+        after the fit, such as in ``predict``, take their generator from
+        ``random_state`` through ``_check_random_state`` instead.
+        """
+        return self._check_random_state(
+            getattr(self, "random_state_", self.random_state), xp
+        )

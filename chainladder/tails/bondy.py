@@ -9,7 +9,8 @@ from chainladder.development import Development
 
 
 class TailBondy(TailBase):
-    """Estimator for the Generalized Bondy tail factor.
+    """
+    Estimator for the Generalized Bondy tail factor.
 
     .. versionadded:: 0.6.0
 
@@ -121,7 +122,8 @@ class TailBondy(TailBase):
         self.projection_period = projection_period
 
     def fit(self, X, y=None, sample_weight=None):
-        """Fit the model with X.
+        """
+        Fit the model with X.
 
         Parameters
         ----------
@@ -159,9 +161,28 @@ class TailBondy(TailBase):
         obj = Development().fit_transform(X) if "ldf_" not in X else X
         b_optimized = []
         initial = xp.where(obj.ddims == earliest_age)[0][0] if earliest_age else 0
-        for num in range(len(obj.vdims)):
-            b0 = (xp.ones(obj.shape[0]) * 0.5)[:, None]
+        for num in range(len(obj.columns)):
+            b0 = (xp.ones(obj.ldf_.shape[0]) * 0.5)[:, None]
             data = xp.log(obj.ldf_.values[:, num, 0, initial:])
+            non_finite = ~xp.isfinite(data)
+            if xp.any(non_finite):
+                fit_ages = obj.ldf_.development.iloc[initial:][
+                    xp.any(non_finite, axis=0)
+                ]
+                ages = ", ".join(str(age) for age in fit_ages)
+                labels = obj.index.set_index(obj.key_labels).index
+                failing = labels[xp.any(non_finite, axis=1)]
+                shown = failing[:5]
+                segments = ", ".join(repr(label) for label in shown)
+                if len(failing) > len(shown):
+                    segments += f", and {len(failing) - len(shown)} more"
+                raise ValueError(
+                    "TailBondy cannot fit: no finite development factor at "
+                    f"age(s) {ages} for column {obj.columns[num]!r} in "
+                    f"segment(s) {segments}. "
+                    "The development pattern has a NaN or infinite factor "
+                    "there; check the fitted ldf_ before fitting a tail."
+                )
             b0 = xp.concatenate((b0, data[..., 0:1]), axis=1)
             b_optimized.append(
                 least_squares(
@@ -189,10 +210,12 @@ class TailBondy(TailBase):
             (fitted, fitted[..., -1:] ** (self.b_ / (1 - self.b_))), axis=-1
         )
         fitted = xp.repeat(fitted, self.ldf_.shape[2], axis=2)
-        rows = X.index.set_index(X.key_labels).index
-        self.b_ = pd.DataFrame(self.b_[..., 0, 0], index=rows, columns=X.vdims)
+        rows = self.ldf_.index.set_index(self.ldf_.key_labels).index
+        self.b_ = pd.DataFrame(
+            self.b_[..., 0, 0], index=rows, columns=X.columns.to_list()
+        )
         self.earliest_ldf_ = pd.DataFrame(
-            self.earliest_ldf_[..., 0, 0], index=rows, columns=X.vdims
+            self.earliest_ldf_[..., 0, 0], index=rows, columns=X.columns.to_list()
         )
         self.ldf_.values = xp.concatenate(
             (
@@ -207,7 +230,8 @@ class TailBondy(TailBase):
         return self
 
     def transform(self, X):
-        """Transform X.
+        """
+        Transform X.
 
         Parameters
         ----------

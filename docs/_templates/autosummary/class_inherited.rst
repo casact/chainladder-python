@@ -2,7 +2,7 @@
 
 .. currentmodule:: {{ module }}
 
-{% set documented_attrs = ['loc', 'iloc', 'at', 'iat', 'shape', 'empty', 'dimensionality', 'nan_triangle'] %}
+{% set documented_attrs = ['loc', 'iloc', 'at', 'iat', 'shape', 'empty', 'dimensionality', 'nan_triangle', 'style', 'age_to_age', 'cdf_', 'development', 'ibnr_', 'is_full', 'is_pattern', 'is_ultimate', 'is_val_tri', 'latest_diagonal', 'link_ratio', 'origin', 'pct_reported_'] %}
 {% set hidden_attrs = attributes | reject('in', documented_attrs) | list %}
 
 .. autoclass:: {{ objname }}

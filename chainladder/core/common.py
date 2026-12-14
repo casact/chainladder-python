@@ -50,7 +50,7 @@ def _get_full_triangle(X, ultimate, is_cumulative=True):
         + emergence[emergence.valuation >= X.valuation_date]
     )
 
-    emergence.valuation_date = pd.to_datetime(options.ULT_VAL)
+    emergence.valuation_date = pd.Timestamp(options.ULT_VAL)
     emergence.values = emergence.values.cumprod(axis=3) - 1
 
     # Shifting the CDFs by development age, and renaming the last column as 9999
@@ -191,7 +191,7 @@ class Common:
         else:
             ld = self.latest_diagonal if self.is_cumulative else self.sum(axis=3)
         ibnr = self.ultimate_ - ld
-        ibnr.vdims = self.ultimate_.vdims
+        ibnr.columns = self.ultimate_.columns
         return ibnr
 
     @property
@@ -211,12 +211,23 @@ class Common:
 
     @property
     def full_triangle_(self):
+        """
+        The triangle completed to ultimate.
+
+        After a fit on simulated triangles from ``BootstrapODPSample``, or a
+        predict on them, this is the simulated path, with process variance in
+        every future cell. Its last column equals ``ultimate_``. Otherwise each
+        future cell follows the expected development pattern.
+        """
         if not hasattr(self, "ultimate_"):
             raise AttributeError(
                 "'"
                 + self.__class__.__name__
                 + "' object has no attribute 'full_triangle_'"
             )
+
+        if "_simulated_full_triangle" in self.__dict__:
+            return self._simulated_full_triangle.copy()
 
         if hasattr(self, "X_"):
             X = self.X_
@@ -301,6 +312,11 @@ class Common:
         Returns
         -------
             Triangle with updated array_backend
+
+        .. deprecated:: 0.11
+
+           The return value of using ``inplace=True`` is deprecated.
+           In version 2.0, ``None`` will be returned instead of ``self``.
 
         Examples
         --------
@@ -423,3 +439,22 @@ class Common:
         if axis == 2:
             arr = arr[None, None, :, None]
         return arr
+
+    def _assumption_values(self, value, X: TriangleLike | None, axis: int = 3) -> list:
+        """
+        Return the individual values of an assumption that can be checked.
+
+        A scalar gives itself and a list, tuple, set or array gives its
+        elements. A dict or callable gives the values it resolves to against
+        ``X`` along ``axis``, or nothing when ``X`` is ``None``.
+        """
+        if isinstance(value, dict) or callable(value):
+            if X is None:
+                return []
+            values = self._validate_assumption(X, value, axis=axis).flatten()
+        elif isinstance(value, (list, tuple, set, np.ndarray)):
+            values = np.asarray(list(value) if isinstance(value, set) else value)
+            values = values.flatten()
+        else:
+            return [value]
+        return [v.item() if isinstance(v, np.generic) else v for v in values]

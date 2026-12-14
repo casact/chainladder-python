@@ -34,6 +34,10 @@ del annotations
 __dt64_dtype__: str = pd.to_datetime(["2000-01-01"]).dtype.name
 __dt64_unit__: str = np.datetime_data(__dt64_dtype__)[0]
 
+# Number of months in one period of each supported grain: yearly, semiannual,
+# quarterly and monthly.
+__grain_to_months__: dict[str, int] = {"Y": 12, "S": 6, "Q": 3, "M": 1}
+
 # Sentinel pattern used to mark a parameter as required and validate it.
 _UNSET: Any = object()
 
@@ -55,6 +59,10 @@ class Options:
         when comparing or concatenating them.
     ULT_VAL: str
         The default ultimate valuation datetime, precision set to default of Pandas installation.
+    NOMINAL_TAIL: float
+        The tail substituted when a fitted tail is at or below 1.0. ``log(tail - 1)`` is
+        undefined there, so the tail-weighted development age falls back to this value.
+        Must be greater than 1.
 
     """
 
@@ -65,6 +73,7 @@ class Options:
         self.ULT_VAL = str(
             pd.Timestamp("2262-01-01") - pd.Timedelta(1, unit=__dt64_unit__)  # noqa
         )
+        self.NOMINAL_TAIL = 1.001
         # Store initial values as defaults.
         self._defaults = copy.deepcopy({
             k: v for k, v in vars(self).items() if not k.startswith("_")

@@ -1,3 +1,7 @@
+"""
+Define the Triangle class, the core data structure representing actuarial triangles.
+"""
+
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -7,6 +11,9 @@ import pandas as pd
 import numpy as np
 import warnings
 from chainladder.core.base import TriangleBase
+from chainladder.core.axis import TriangleAxis
+from chainladder.core.axis import _set_columns
+from chainladder.core.axis import _set_index
 from chainladder.utils.sparse import sp
 from chainladder.core.slice import VirtualColumns
 from chainladder.core.correlation import DevelopmentCorrelation, ValuationCorrelation
@@ -17,16 +24,25 @@ from chainladder.utils.utility_functions import (
     to_period,
 )
 from chainladder import options, _warn_dask_parallel_deprecated, __dt64_dtype__
+from chainladder._config.deprecation import _deprecated_rename_argument
 
 try:
     import dask.bag as db
 except ImportError:
     db = None
 
-from typing import cast, Optional, TYPE_CHECKING
+from typing import (
+    Any,
+    cast,
+    Literal,
+    Optional,
+    TYPE_CHECKING,
+    Self,
+)
 
 if TYPE_CHECKING:
     from pandas import DataFrame, Series
+    from chainladder.core.style import Styler
     from chainladder.core.typing import BackendArray
     from numpy.typing import ArrayLike
     from pandas._libs.tslibs.timestamps import Timestamp  # noqa
@@ -50,11 +66,16 @@ class Triangle(TriangleBase):
     origin: str
          Name of the column in ``data`` representing the accident, reporting,
          or more generally the origin period. Maps to the Origin dimension.
-    development: str
-        Name of the column in ``data`` representing the development or
-        valuation period. Maps to the Development dimension. If omitted, the
+    valuation: str
+        Name of the column in ``data`` representing the
+        valuation date. Maps to the Development dimension. If omitted, the
         Triangle is treated as having a single development period (e.g. a
-        latest-diagonal-only view).
+        latest-diagonal-only view). Cannot be used in conjunction with ``age``
+    age: str
+        Name of the column in ``data`` representing the development age
+        in months. Maps to the Development dimension. If omitted, the
+        Triangle is treated as having a single development period (e.g. a
+        latest-diagonal-only view). Cannot be used in conjunction with ''valuation``
     columns: str or list
         Name(s) of the column(s) in ``data`` holding the numeric values that
         will map to the columns dimension. If omitted, a single ``'Total'``
@@ -66,8 +87,8 @@ class Triangle(TriangleBase):
         A string representation of the date format of the origin column
         (e.g. ``'%Y-%m-%d'``). If omitted, the date format is inferred by
         pandas.
-    development_format: str
-        A string representation of the date format of the development column.
+    valuation_format: str
+        A string representation of the date format of the valuation column.
         If omitted, the date format is inferred by pandas.
     cumulative: bool
         Whether the triangle is cumulative or incremental.  This attribute is
@@ -86,6 +107,12 @@ class Triangle(TriangleBase):
         ``cl.options.AUTO_SPARSE`` is ``True``, the backend is instead
         chosen automatically based on array size and density, regardless
         of this argument's value.
+    duplicates: {'sum', 'raise', 'warn'}, default 'sum'
+        What to do when more than one row of ``data`` falls in the same
+        index, origin and development cell. ``'sum'`` adds the rows together,
+        as transaction data needs. ``'raise'`` raises a ``ValueError`` naming
+        the first repeated cells, and ``'warn'`` gives the same message as a
+        warning, then sums.
 
     Attributes
     ----------
@@ -102,7 +129,10 @@ class Triangle(TriangleBase):
     virtual_columns: Series
         Represents the subset of columns of the triangle that are virtual.
     valuation: DatetimeIndex
-        Represents all valuation dates of each cell in the Triangle.
+        Represents all valuation dates of each cell in the Triangle. Each date
+        falls at the end of its period, so ``tri[tri.valuation <= "1988-12-31"]``
+        leaves out the cells valued at the end of 1988. Use :meth:`as_of` to
+        keep them.
     origin_grain: str
         The grain of the origin vector ('Y', 'S', 'Q', 'M')
     development_grain: str
@@ -152,14 +182,42 @@ class Triangle(TriangleBase):
         df = pd.DataFrame(
             data={
                 'origin': [1981, 1981, 1981, 1981, 1982, 1982, 1982, 1983, 1983, 1984],
-                'development': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
+                'valuation': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
                 'reported': [5012, 8269, 10907, 11805, 106, 4285, 5396, 3410, 8992, 5655],
             }
         )
         tr = cl.Triangle(
             data=df,
             origin='origin',
-            development='development',
+            valuation='valuation',
+            columns=['reported'],
+            cumulative=True,
+        )
+        print(tr)
+
+    .. testoutput::
+
+                  12      24       36       48
+        1981  5012.0  8269.0  10907.0  11805.0
+        1982   106.0  4285.0   5396.0      NaN
+        1983  3410.0  8992.0      NaN      NaN
+        1984  5655.0     NaN      NaN      NaN
+
+    A Triangle can also specified by development age.
+
+    .. testcode::
+
+        df = pd.DataFrame(
+            data={
+                'origin': [1981, 1981, 1981, 1981, 1982, 1982, 1982, 1983, 1983, 1984],
+                'age': [12, 24, 36, 48, 12, 24, 36, 12, 24, 12],
+                'reported': [5012, 8269, 10907, 11805, 106, 4285, 5396, 3410, 8992, 5655],
+            }
+        )
+        tr = cl.Triangle(
+            data=df,
+            origin='origin',
+            age='age',
             columns=['reported'],
             cumulative=True,
         )
@@ -182,7 +240,7 @@ class Triangle(TriangleBase):
         df = pd.DataFrame(
             data={
                 'origin': [1981, 1981, 1981, 1981, 1982, 1982, 1982, 1983, 1983, 1984],
-                'development': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
+                'valuation': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
                 'reported': [5012, 8269, 10907, 11805, 106, 4285, 5396, 3410, 8992, 5655],
                 'paid': [2506, 4135, 5454, 5903, 53, 2143, 2698, 1705, 4496, 2828],
             }
@@ -190,7 +248,7 @@ class Triangle(TriangleBase):
         tr = cl.Triangle(
             data=df,
             origin='origin',
-            development='development',
+            valuation='valuation',
             columns=['reported', 'paid'],
             cumulative=True,
         )
@@ -212,16 +270,16 @@ class Triangle(TriangleBase):
 
         df = pd.DataFrame(
             data={
-                 'lob': ['auto', 'auto', 'auto', 'home', 'home', 'home'],
+                'lob': ['auto', 'auto', 'auto', 'home', 'home', 'home'],
                 'origin': [2020, 2020, 2021, 2020, 2020, 2021],
-                'development': [2020, 2021, 2021, 2020, 2021, 2021],
+                'valuation': [2020, 2021, 2021, 2020, 2021, 2021],
                 'reported': [100, 150, 80, 200, 280, 160],
             }
         )
         tr = cl.Triangle(
             data=df,
             origin='origin',
-            development='development',
+            valuation='valuation',
             columns=['reported'],
             index=['lob'],
             cumulative=True,
@@ -238,14 +296,14 @@ class Triangle(TriangleBase):
         Columns:         [reported]
 
     Non-standard date strings can be parsed by specifying ``origin_format`` and
-    ``development_format`` using Python ``strftime`` codes.
+    ``valuation_format`` using Python ``strftime`` codes.
 
     .. testcode::
 
         df = pd.DataFrame(
             data={
                 'origin': ['2020-01', '2020-01', '2020-02', '2020-02'],
-                'development': ['2020-01', '2020-02', '2020-02', '2020-03'],
+                'valuation': ['2020-01', '2020-02', '2020-02', '2020-03'],
                 'reported': [100, 150, 200, 280],
             }
         )
@@ -253,8 +311,8 @@ class Triangle(TriangleBase):
             data=df,
             origin='origin',
             origin_format='%Y-%m',
-            development='development',
-            development_format='%Y-%m',
+            valuation='valuation',
+            valuation_format='%Y-%m',
             columns=['reported'],
             cumulative=True,
         )
@@ -276,14 +334,14 @@ class Triangle(TriangleBase):
         df = pd.DataFrame(
             data={
                 'origin': [1981, 1981, 1981, 1981, 1982, 1982, 1982, 1983, 1983, 1984],
-                'development': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
+                'valuation': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
                 'reported': [5012, 3257, 2638, 898, 106, 4179, 1111, 3410, 5582, 5655],
             }
         )
         tr = cl.Triangle(
             data=df,
             origin='origin',
-            development='development',
+            valuation='valuation',
             columns=['reported'],
             cumulative=False,
         )
@@ -307,7 +365,7 @@ class Triangle(TriangleBase):
         df = pd.DataFrame(
             data={
                 'origin': ['2023-05', '2023-08', '2023-11', '2024-02'],
-                'development': ['2024-04', '2024-04', '2024-04', '2024-04'],
+                'valuation': ['2024-04', '2024-04', '2024-04', '2024-04'],
                 'premium': [100, 130, 160, 140],
             }
         )
@@ -315,8 +373,8 @@ class Triangle(TriangleBase):
             data=df,
             origin='origin',
             origin_format='%Y-%m',
-            development='development',
-            development_format='%Y-%m',
+            valuation='valuation',
+            valuation_format='%Y-%m',
             columns=['premium'],
             cumulative=True,
             trailing=False,
@@ -338,8 +396,8 @@ class Triangle(TriangleBase):
             data=df,
             origin='origin',
             origin_format='%Y-%m',
-            development='development',
-            development_format='%Y-%m',
+            valuation='valuation',
+            valuation_format='%Y-%m',
             columns=['premium'],
             cumulative=True,
             trailing=True,
@@ -362,7 +420,7 @@ class Triangle(TriangleBase):
     Triangles produced by reserving methods carry ultimate projections at the
     sentinel valuation date ``options.ULT_VAL`` (default December 31, 2261).
     Export with ``to_frame(keepdims=True)`` and reconstruct by passing
-    ``development='valuation'``. Rows whose valuation equals
+    ``valuation='valuation'``. Rows whose valuation equals
     ``options.ULT_VAL`` are recognized as ultimates and stored in the ultimate
     development column (see also :attr:`is_ultimate`).
 
@@ -374,7 +432,7 @@ class Triangle(TriangleBase):
         tri = cl.Triangle(
             df,
             origin='origin',
-            development='valuation',
+            valuation='valuation',
             columns='values',
             cumulative=True,
         )
@@ -413,7 +471,7 @@ class Triangle(TriangleBase):
         tri = cl.Triangle(
             df,
             origin='origin',
-            development='valuation',
+            valuation='valuation',
             columns='ultimate',
             cumulative=True,
         )
@@ -426,22 +484,48 @@ class Triangle(TriangleBase):
         1982  12000.0
     """
 
+    index = TriangleAxis(
+        0,
+        fset=_set_index,
+        doc="Represents the index axis of the triangle.",
+    )
+    columns = TriangleAxis(
+        1,
+        fset=_set_columns,
+        doc="Represents the column axis of the triangle.",
+    )
+
+    @_deprecated_rename_argument("development", "valuation", remove_in_version="v2.0")
+    @_deprecated_rename_argument(
+        "development_format",
+        "valuation_format",
+        remove_in_version="v2.0",
+        stacklevel=3,
+    )
     def __init__(
         self,
         data: Optional[DataFrame | DataFrameXchg | dict] = None,
         origin: Optional[str | list] = None,
-        development: Optional[str | list] = None,
+        valuation: Optional[str | list] = None,
         columns: Optional[str | list] = None,
         index: Optional[str | list] = None,
         origin_format: Optional[str] = None,
-        development_format: Optional[str] = None,
+        valuation_format: Optional[str] = None,
         cumulative: Optional[bool] = None,
         array_backend: str = None,
         pattern=False,
         trailing: bool = True,
+        age: Optional[str | list] = None,
+        duplicates: Literal["sum", "raise", "warn"] = "sum",
         *args,
         **kwargs,
     ):
+        self._axes: dict[int, Any] = {}
+
+        if duplicates not in ("sum", "raise", "warn"):
+            raise ValueError(
+                f"duplicates must be 'sum', 'raise' or 'warn', not {duplicates!r}."
+            )
 
         # If data are present, validate the dimensions.
         if data is None:
@@ -450,12 +534,15 @@ class Triangle(TriangleBase):
             data = pd.DataFrame(data)
         elif not isinstance(data, pd.DataFrame) and hasattr(data, "__dataframe__"):
             data = self._interchange_dataframe(data)
-        index, columns, origin, development = self._input_validation(
+        if valuation is not None and age is not None:
+            raise ValueError("Only one of `valuation` or `age` may be specified.")
+        index, columns, origin, development, age = self._input_validation(
             data=data,
             index=index,
             columns=columns,
             origin=origin,
-            development=development,
+            valuation=valuation,
+            age=age,
         )
 
         # Store dimension metadata.
@@ -467,7 +554,9 @@ class Triangle(TriangleBase):
             index=index,
             columns=columns,
             origin=origin,
-            development=development,
+            valuation=development,
+            cumulative=cumulative,
+            duplicates=duplicates,
         )
         # Conform origins and developments to datetimes and determine the lowest grains.
         origin_date: Series = self._to_datetime(
@@ -481,22 +570,33 @@ class Triangle(TriangleBase):
         development_date = self._set_development(
             data=data,
             development=development,
-            development_format=development_format,
+            valuation_format=valuation_format,
+            age=age,
             origin_date=origin_date,
             origin_grain=self.origin_grain,
         )
 
         if len(development_date.unique()) == 1:
-            # checks if development is not empty, and if ithas any non-yearly values
-            dev_has_no_month = not development or all(
-                pd
-                .to_numeric(data[col], errors="coerce")
-                .astype("Int64")
-                .astype(str)
-                .str.fullmatch(r"\d{4}")
-                .all()
-                for col in development
+            # checks that age is empty, in which case development month is implied
+            # and
+            # either development is empty or all development columns have years as value
+            # fmt: off
+            dev_has_no_month = (
+                not age
+                and (
+                    not development
+                    or all(
+                        pd
+                        .to_numeric(data[col], errors="coerce")
+                        .astype("Int64")
+                        .astype(str)
+                        .str.fullmatch(r"\d{4}")
+                        .all()
+                        for col in development
+                    )
+                )
             )
+            # fmt: on
 
             if len(data) == 1 or dev_has_no_month:
                 # if development has no monthly values, match origin
@@ -538,6 +638,7 @@ class Triangle(TriangleBase):
             development_date=development_date,
             index=index,
             columns=columns,
+            duplicates=duplicates,
         )
 
         # Fill in missing periods with zeros.
@@ -554,31 +655,27 @@ class Triangle(TriangleBase):
             self.index_label: list = index
             data_agg[index[0]] = "Total"
 
-        self.kdims: np.ndarray
-        key_idx: np.ndarray
-        self.vdims: np.ndarray
+        index_idx: np.ndarray
         self.odims: np.ndarray
         orig_idx: np.ndarray
         self.ddims: ArrayLike
         dev_idx: np.ndarray
 
-        self.kdims, key_idx = self._set_kdims(data_agg, index)
-        self.vdims = np.array(columns)
+        index_values, index_idx = self._factorize_index(data_agg, index)
+        self.index = pd.DataFrame(list(index_values), columns=index)
+        self.columns = columns
         self.odims, orig_idx = self._set_odims(data_agg, date_axes)
         self.ddims, dev_idx = self._set_ddims(data_agg, date_axes)
 
         # Set remaining triangle properties.
         val_date: Timestamp = data_agg["__development__"].max()
         val_date = val_date.compute() if hasattr(val_date, "compute") else val_date
-        self.key_labels: list = index
         self.valuation_date: Timestamp = val_date
 
         if cumulative is None:
             warnings.warn(
-                """
-                The cumulative property of your triangle is not set. This may result in
-                undesirable behavior. In a future release this will result in an error.
-                """
+                "The cumulative property of your triangle is not set. This may result in "
+                "undesirable behavior. In a future release this will result in an error."
             )
 
         self.is_cumulative: bool = cumulative
@@ -619,7 +716,7 @@ class Triangle(TriangleBase):
 
         if (
             len(check_origin) != len(self.odims)
-            and pd.to_datetime(options.ULT_VAL) != self.valuation_date
+            and pd.Timestamp(options.ULT_VAL) != self.valuation_date
             and not self.is_pattern
         ):
             self.odims: np.ndarray = check_origin
@@ -630,7 +727,7 @@ class Triangle(TriangleBase):
 
         coords, amts = self._set_values(
             data_agg=data_agg,
-            key_idx=key_idx,
+            index_idx=index_idx,
             columns=columns,
             orig_idx=orig_idx,
             dev_idx=dev_idx,
@@ -647,8 +744,8 @@ class Triangle(TriangleBase):
                     has_duplicates=False,
                     sorted=True,
                     shape=(
-                        len(self.kdims),
-                        len(self.vdims),
+                        len(self.index),
+                        len(self.columns),
                         len(self.odims),
                         len(self.ddims),
                     ),
@@ -680,7 +777,13 @@ class Triangle(TriangleBase):
 
     @staticmethod
     def _split_ult(
-        data: DataFrame, index: list, columns: list, origin: list, development: list
+        data: DataFrame,
+        index: list,
+        columns: list,
+        origin: list,
+        valuation: list,
+        cumulative: bool,
+        duplicates: Literal["sum", "raise", "warn"] = "sum",
     ) -> tuple[DataFrame, Triangle]:
         """
         Split ultimate valuation rows from long-format triangle data.
@@ -688,7 +791,7 @@ class Triangle(TriangleBase):
         Ultimate rows are those where the development column equals
         ``options.ULT_VAL``. This supports round-tripping triangles exported
         via :meth:`~chainladder.Triangle.to_frame` with ``keepdims=True`` and
-        ``development='valuation'``. It also allows importing pre-existing
+        ``valuation='valuation'``. It also allows importing pre-existing
         ultimate estimates by marking the valuation column with
         ``options.ULT_VAL``.
 
@@ -698,52 +801,44 @@ class Triangle(TriangleBase):
         is constructed.
         """
         ult = None
-        if (
-            development
-            and len(development) == 1
-            and data[development[0]].dtype.kind == "M"
-        ):
-            u = data[data[development[0]] == options.ULT_VAL].copy()
+        if valuation and len(valuation) == 1 and data[valuation[0]].dtype.kind == "M":
+            u = data[data[valuation[0]] == options.ULT_VAL].copy()
             if len(u) > 0 and len(u) != len(data):
                 ult = Triangle(
                     u,
                     origin=origin,
-                    development=development,
+                    valuation=valuation,
                     columns=columns,
                     index=index,
+                    cumulative=cumulative,
+                    duplicates=duplicates,
                 )
                 ult.ddims = pd.DatetimeIndex([options.ULT_VAL])
-                data = data[data[development[0]] != options.ULT_VAL]
+                data = data[data[valuation[0]] != options.ULT_VAL]
         return data, ult
 
     @property
-    def index(self) -> DataFrame:
+    def key_labels(self) -> list:
         """
-        Returns a DataFrame of the unique values of the index.
+        Returns a list of the labels corresponding to the levels of the index.
         """
-        return pd.DataFrame(list(self.kdims), columns=self.key_labels)
+        return list(self.index.columns)
 
-    @index.setter
-    def index(self, value) -> None:
-        self._len_check(self.index, value)
-        if type(value) is pd.DataFrame:
-            self.kdims = value.values
-            self.key_labels = list(value.columns)
-            self._set_slicers()
+    @key_labels.setter
+    def key_labels(self, value) -> None:
+        if isinstance(value, str):
+            value = [value]
         else:
-            raise TypeError("index must be a pandas DataFrame")
+            value = list(value)
+        self.index.columns = value
+        self._set_slicers()
 
     @property
-    def columns(self):
-        return pd.Index(self.vdims, name="columns")
-
-    @columns.setter
-    def columns(self, value):
-        self._len_check(self.columns, value)
-        self.vdims = [value] if type(value) is str else value
-        if type(self.vdims) is list:
-            self.vdims = np.array(self.vdims)
-        self._set_slicers()
+    def axes(self) -> list:
+        """
+        Return a list representing the axes of the Triangle.
+        """
+        return [self.index, self.columns, self.origin, self.development]
 
     @property
     def columns_label(self) -> list:
@@ -831,7 +926,7 @@ class Triangle(TriangleBase):
         --------
         Annual-grain development on a loss Triangle is reported as month lags.
 
-        .. testsetup:
+        .. testsetup::
 
             import chainladder as cl
 
@@ -888,8 +983,51 @@ class Triangle(TriangleBase):
         self._len_check(self.development, value)
         self.ddims = np.array([value] if type(value) is str else value)
 
-    def set_index(self, value, inplace=False):
-        """Sets the index of the Triangle"""
+    @property
+    def style(self) -> Styler:
+        """
+        Returns a Styler for the Triangle.
+
+        Returns
+        -------
+        Styler
+            A Styler wrapping this Triangle's frame representation.
+
+        Raises
+        ------
+        AttributeError
+            If jinja2 is not installed. AttributeError lets ``hasattr`` report
+            the accessor as missing, as pandas does for ``DataFrame.style``.
+        """
+        try:
+            from chainladder.core.style import Styler
+        except ImportError as err:
+            raise AttributeError(
+                "The '.style' accessor requires jinja2. Install it with "
+                "pip install jinja2 or conda install jinja2."
+            ) from err
+
+        return Styler(self)
+
+    def set_index(self, value: pd.DataFrame, inplace: bool = False):
+        """
+        Sets the index of the Triangle
+
+        Parameters
+        ----------
+        value: pd.DataFrame
+            The new index
+
+        Returns
+        -------
+        Triangle
+            Triangle with newly set index
+
+        .. deprecated:: 0.11
+
+           The return value of using ``inplace=True`` is deprecated.
+           In version 2.0, ``None`` will be returned instead of ``self``.
+        """
         if inplace:
             self.index = value
             return self
@@ -1005,6 +1143,7 @@ class Triangle(TriangleBase):
         A loss Triangle is not a pattern.
 
         .. testsetup::
+
             import chainladder as cl
 
         .. testcode::
@@ -1012,7 +1151,7 @@ class Triangle(TriangleBase):
             tr = cl.load_sample('ukmotor')
             print(tr.is_pattern)
 
-        .. testoutput:
+        .. testoutput::
 
             False
 
@@ -1193,6 +1332,66 @@ class Triangle(TriangleBase):
         )
         return obj
 
+    def as_of(self, date) -> Triangle:
+        """
+        Keep every cell valued on or before the end of the period that ``date``
+        names.
+
+        ``tri[tri.valuation <= "1988-12-31"]`` leaves out the cells valued at
+        the end of 1988. ``tri.as_of("1988-12-31")`` keeps them.
+
+        Parameters
+        ----------
+        date : str, int, pandas.Period or date-like
+            The period to stop at.
+
+            - ``"1988"`` or ``1988``: the year 1988
+            - ``"1988Q2"``: a quarter
+            - ``"1988-06"``: a month
+            - ``"1988-06-30"``: a day
+            - ``pandas.Period``: that period
+            - ``Timestamp``, ``datetime``, ``date`` or ``numpy.datetime64``:
+              its whole day
+
+        Returns
+        -------
+        Triangle
+
+        Raises
+        ------
+        ValueError
+            If ``date`` cannot be parsed, or if no cell is valued by then.
+
+        Examples
+        --------
+
+        .. testsetup::
+
+            import chainladder as cl
+
+        .. testcode::
+
+            raa = cl.load_sample("raa")
+            print(raa.as_of("1988"))
+
+        .. testoutput::
+
+                      12       24       36       48       60       72       84       96
+            1981  5012.0   8269.0  10907.0  11805.0  13539.0  16181.0  18009.0  18608.0
+            1982   106.0   4285.0   5396.0  10666.0  13782.0  15599.0  15496.0      NaN
+            1983  3410.0   8992.0  13873.0  16141.0  18735.0  22214.0      NaN      NaN
+            1984  5655.0  11555.0  15766.0  21266.0  23425.0      NaN      NaN      NaN
+            1985  1092.0   9565.0  15836.0  22169.0      NaN      NaN      NaN      NaN
+            1986  1513.0   6445.0  11702.0      NaN      NaN      NaN      NaN      NaN
+            1987   557.0   4020.0      NaN      NaN      NaN      NaN      NaN      NaN
+            1988  1351.0      NaN      NaN      NaN      NaN      NaN      NaN      NaN
+        """
+        if isinstance(date, (str, int, np.integer, pd.Period)):
+            period = pd.Period(date)
+        else:
+            period = pd.Period(pd.Timestamp(date), freq="D")
+        return self[self.valuation <= period.end_time]
+
     @property
     def link_ratio(self) -> Triangle:
         """
@@ -1219,13 +1418,13 @@ class Triangle(TriangleBase):
 
         .. testoutput::
 
-                 12-24     24-36     36-48     48-60     60-72    72-84
-        2007  1.915694  1.336902  1.190391  1.098935  1.049902  1.02753
-        2008  1.925269  1.295729  1.118225  1.085655  1.051911      NaN
-        2009  1.902870  1.234826  1.148734  1.105317       NaN      NaN
-        2010  1.804424  1.261032  1.135066       NaN       NaN      NaN
-        2011  1.902892  1.293782       NaN       NaN       NaN      NaN
-        2012  1.891415       NaN       NaN       NaN       NaN      NaN
+                     12-24     24-36     36-48     48-60     60-72    72-84
+            2007  1.915694  1.336902  1.190391  1.098935  1.049902  1.02753
+            2008  1.925269  1.295729  1.118225  1.085655  1.051911      NaN
+            2009  1.902870  1.234826  1.148734  1.105317       NaN      NaN
+            2010  1.804424  1.261032  1.135066       NaN       NaN      NaN
+            2011  1.902892  1.293782       NaN       NaN       NaN      NaN
+            2012  1.891415       NaN       NaN       NaN       NaN      NaN
 
         Each cell is the ratio of the cumulative value at the next development
         period to the value at the current period. ``link_ratio`` carries
@@ -1264,7 +1463,7 @@ class Triangle(TriangleBase):
 
         .. testsetup::
 
-            import chainladder cl
+            import chainladder as cl
 
         .. testcode::
 
@@ -1306,7 +1505,7 @@ class Triangle(TriangleBase):
         obj.values = num_to_nan(obj.values)
         return obj
 
-    def incr_to_cum(self, inplace=False):
+    def incr_to_cum(self, inplace: bool = False) -> Self:
         """
         Method to convert an incremental triangle into a cumulative triangle.
 
@@ -1318,6 +1517,11 @@ class Triangle(TriangleBase):
         Returns
         -------
             Updated instance of triangle accumulated along the origin
+
+        .. deprecated:: 0.11
+
+           The return value of using ``inplace=True`` is deprecated.
+           In version 2.0, ``None`` will be returned instead of ``self``.
 
         Examples
         --------
@@ -1332,14 +1536,14 @@ class Triangle(TriangleBase):
             df = pd.DataFrame(
                 data={
                     'origin': [1981, 1981, 1981, 1981, 1982, 1982, 1982, 1983, 1983, 1984],
-                    'development': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
+                    'valuation': [1981, 1982, 1983, 1984, 1982, 1983, 1984, 1983, 1984, 1984],
                     'reported': [5012, 3257, 2638, 898, 106, 4179, 1111, 3410, 5582, 5655],
                 }
             )
             tr = cl.Triangle(
                 data=df,
                 origin='origin',
-                development='development',
+                valuation='valuation',
                 columns=['reported'],
                 cumulative=False,
             )
@@ -1458,6 +1662,11 @@ class Triangle(TriangleBase):
         -------
             Updated instance of triangle accumulated along the origin
 
+        .. deprecated:: 0.11
+
+           The return value of using ``inplace=True`` is deprecated.
+           In version 2.0, ``None`` will be returned instead of ``self``.
+
         Examples
         --------
         ``cl.load_sample('ukmotor')`` is a cumulative Triangle. ``cum_to_incr``
@@ -1541,8 +1750,15 @@ class Triangle(TriangleBase):
         scale = self._dstep()[obj.development_grain][obj.origin_grain]
         offset = np.arange(obj.shape[-2]) * scale
         min_slide = -offset.max()
-        if (obj.values.coords[-2] == np.arange(1)).all():
-            # Unique edge case #239
+        if (
+            sign == -1
+            and obj.shape[-1] == 1
+            and obj.ddims[0] == obj.valuation_date
+            and (obj.values.coords[-2] == 0).all()
+        ):
+            # Unique edge case #239: val_to_dev measures a single latest-diagonal
+            # column from the last origin, so data held only by the first origin
+            # sits offset[-1] columns later.
             offset = offset[-1:] * sign
         offset = offset[obj.values.coords[-2]] * sign  # [0]
         obj.values.coords[-1] = obj.values.coords[-1] + offset
@@ -1737,6 +1953,11 @@ class Triangle(TriangleBase):
         -------
             Triangle
 
+        .. deprecated:: 0.11
+
+           The return value of using ``inplace=True`` is deprecated.
+           In version 2.0, ``None`` will be returned instead of ``self``.
+
         Examples
         --------
         Build a quarterly origin / quarterly development Triangle (OQDQ).
@@ -1761,7 +1982,7 @@ class Triangle(TriangleBase):
                         '2023Q3', '2023Q3',
                         '2023Q4',
                     ],
-                    'development': [
+                    'valuation': [
                         '2022Q1', '2022Q2', '2022Q3', '2022Q4', '2023Q1', '2023Q2', '2023Q3', '2023Q4',
                         '2022Q2', '2022Q3', '2022Q4', '2023Q1', '2023Q2', '2023Q3', '2023Q4',
                         '2022Q3', '2022Q4', '2023Q1', '2023Q2', '2023Q3', '2023Q4',
@@ -1786,7 +2007,7 @@ class Triangle(TriangleBase):
             tr = cl.Triangle(
                 data=df,
                 origin='origin',
-                development='development',
+                valuation='valuation',
                 columns=['reported'],
                 cumulative=True,
             )
@@ -1915,7 +2136,12 @@ class Triangle(TriangleBase):
             )
 
             if obj.is_cumulative:
-                obj = obj.iloc[..., d]
+                # Keeping every step-th age is how a cumulative triangle moves to a coarser
+                # development grain, so this pick may be a stepped slice.
+                # noinspection PyProtectedMember
+                obj = obj.iloc.get_idx(
+                    obj.iloc._normalize_index((..., d)), allow_gaps=True
+                )
             else:
                 ddims = obj.ddims[d]
                 d2 = [d[0]] * (d[0] + 1) + list(np.repeat(np.array(d[1:]), step))
@@ -1982,14 +2208,14 @@ class Triangle(TriangleBase):
             df = pd.DataFrame(
                 data={
                     'origin': [2020, 2020, 2020, 2021, 2021, 2022],
-                    'development': [2020, 2021, 2022, 2021, 2022, 2022],
+                    'valuation': [2020, 2021, 2022, 2021, 2022, 2022],
                     'reported': [100, 200, 300, 110, 220, 120],
                 }
             )
             tr = cl.Triangle(
                 data=df,
                 origin='origin',
-                development='development',
+                valuation='valuation',
                 columns=['reported'],
                 cumulative=True,
             )
@@ -2055,8 +2281,10 @@ class Triangle(TriangleBase):
             )
         )
         vector = (
-            (start.year - vector.year) * 12 + (start.month - vector.month)
-        ).values.reshape(self.shape[-2:], order="f")
+            ((start.year - vector.year) * 12 + (start.month - vector.month))
+            .to_numpy(copy=True)
+            .reshape(self.shape[-2:], order="f")
+        )
         if self.is_ultimate and ultimate_lag is not None and vector.shape[-1] > 1:
             vector[:, -1] = vector[:, -2] + ultimate_lag
         trend = (
@@ -2077,25 +2305,56 @@ class Triangle(TriangleBase):
         """
         X = object.__new__(self.__class__)
         X.__dict__.update(vars(self))
+        if hasattr(self, "_axes"):
+            X._axes = {k: v.copy() for k, v in self._axes.items()}
         X._set_slicers()
         X.values = X.values.copy()
         return X
 
+    def __setstate__(self, state: dict) -> None:
+        """Migrate legacy pickled instances with 'kdims' and 'vdims' to '_axes'."""
+        has_legacy_keys = any(k in state for k in ("kdims", "vdims"))
+        if has_legacy_keys:
+            warnings.warn(
+                "A legacy pickled Triangle instance was detected. Please re-save your "
+                "triangle with chainladder 0.11.0+ as legacy pickle support will be "
+                "removed in a future release.",
+                UserWarning,
+                stacklevel=2,
+            )
+        key_labels = state.pop("key_labels", ["Total"])
+        if "_axes" not in state:
+            state["_axes"] = {}
+        if 0 not in state["_axes"]:
+            raw_kdims = state.pop("kdims", None)
+            if raw_kdims is not None:
+                state["_axes"][0] = pd.DataFrame(list(raw_kdims), columns=key_labels)
+            else:
+                state["_axes"][0] = pd.DataFrame([["Total"]], columns=["Total"])
+        if 1 not in state["_axes"]:
+            raw_cols = state.pop("vdims", None)
+            if raw_cols is not None:
+                state["_axes"][1] = pd.Index(raw_cols, name="columns")
+            else:
+                state["_axes"][1] = pd.Index(["values"], name="columns")
+        self.__dict__.update(state)
+
     def development_correlation(self, p_critical=0.5):
         """
-        Mack (1997) test for correlations between subsequent development
+        Mack (1994) test for correlations between subsequent development
         factors. Results should be within confidence interval range
         otherwise too much correlation
 
         Parameters
         ----------
-        p_critical: float (default=0.10)
-            Value between 0 and 1 representing the confidence level for the test. A
-            value of 0.1 implies 90% confidence.
+        p_critical: float (default=0.5)
+            Value between 0 and 1 giving the significance level of the test. The
+            confidence level is ``1 - p_critical``, so a value of 0.5 implies 50%
+            confidence and a value of 0.1 implies 90% confidence.
         Returns
         -------
             DevelopmentCorrelation object with t, t_critical, t_expectation,
-            t_variance, and range attributes.
+            t_variance, and confidence_interval attributes.
 
         Examples
         --------
@@ -2130,11 +2389,12 @@ class Triangle(TriangleBase):
         Parameters
         ----------
         p_critical: float (default=0.10)
-            Value between 0 and 1 representing the confidence level for the test
+            Value between 0 and 1 giving the significance level of the test. 0.1
+            implies 90% confidence.
         total:
             Whether to calculate valuation correlation in total across all
-            years (True) consistent with Mack 1993 or for each year separately
-            (False) consistent with Mack 1997.
+            years (True), as in Appendix H of Mack (1994), or for each year
+            separately (False).
         Returns
         -------
             ValuationCorrelation object with z, z_critical, z_expectation and
@@ -2197,14 +2457,14 @@ class Triangle(TriangleBase):
             df = pd.DataFrame(
                 data={
                     'origin': [2020, 2020, 2020, 2021, 2021, 2022],
-                    'development': [2020, 2021, 2022, 2021, 2022, 2022],
+                    'valuation': [2020, 2021, 2022, 2021, 2022, 2022],
                     'reported': [100, 200, 300, 110, 220, 120],
                 }
             )
             tr = cl.Triangle(
                 data=df,
                 origin='origin',
-                development='development',
+                valuation='valuation',
                 columns=['reported'],
                 cumulative=True,
             )
@@ -2320,7 +2580,7 @@ class Triangle(TriangleBase):
             df = pd.DataFrame(
                 data={
                     'origin': [2020, 2020, 2021, 2021],
-                    'development': [2020, 2021, 2021, 2021],
+                    'valuation': [2020, 2021, 2021, 2021],
                     'reported': [100, 200, 110, 110],
                     'paid': [50, 100, 60, 60],
                 }
@@ -2328,7 +2588,7 @@ class Triangle(TriangleBase):
             tr = cl.Triangle(
                 data=df,
                 origin='origin',
-                development='development',
+                valuation='valuation',
                 columns=['reported', 'paid'],
                 cumulative=True,
             )
@@ -2355,10 +2615,10 @@ class Triangle(TriangleBase):
             return self.sort_index()
         obj = self.copy()
         if axis == 1:
-            sort = pd.Series(self.vdims).sort_values().index
-            if np.any(sort != pd.Series(self.vdims).index):
+            sort = pd.Series(self.columns).sort_values().index
+            if np.any(sort != pd.Series(self.columns).index):
                 obj.values = obj.values[:, list(sort), ...]
-                obj.vdims = obj.vdims[list(sort)]
+                obj.columns = self.columns[list(sort)]
         if axis == 2:
             sort = pd.Series(self.odims).sort_values().index
             if np.any(sort != pd.Series(self.odims).index):
@@ -2394,3 +2654,74 @@ class Triangle(TriangleBase):
             if column not in obj.columns:
                 obj[column] = fill_value
         return obj
+
+    def fill(self, value: float = 1.0, inplace: bool = False) -> Triangle:
+        """
+        Fill a ``Triangle`` with a scalar value.
+
+        For an undeveloped ``Triangle``, only the upper half will be filled,
+        including any NaN in the upper half.
+
+        For a developed Triangle, the entire frame will be filled, including
+        any NaNs.
+
+        Parameters
+        ----------
+        value : float, default 1.0
+            All valid elements will be assigned this value
+        inplace : bool, default False
+            Whether to mutate the existing Triangle instance or return a new
+            one.
+
+        Returns
+        -------
+        Triangle
+
+        Examples
+        --------
+        Build a Triangle with two columns supplied in non-alphabetical order.
+
+        .. testsetup::
+
+            import chainladder as cl
+
+        .. testcode::
+
+            raa = cl.load_sample("raa")
+            print(raa.fill(100))
+            full_raa = cl.Chainladder().fit(raa).full_triangle_
+            print(full_raa.fill(200))
+
+        .. testoutput::
+
+                    12     24     36     48     60     72     84     96     108    120
+            1981  100.0  100.0  100.0  100.0  100.0  100.0  100.0  100.0  100.0  100.0
+            1982  100.0  100.0  100.0  100.0  100.0  100.0  100.0  100.0  100.0    NaN
+            1983  100.0  100.0  100.0  100.0  100.0  100.0  100.0  100.0    NaN    NaN
+            1984  100.0  100.0  100.0  100.0  100.0  100.0  100.0    NaN    NaN    NaN
+            1985  100.0  100.0  100.0  100.0  100.0  100.0    NaN    NaN    NaN    NaN
+            1986  100.0  100.0  100.0  100.0  100.0    NaN    NaN    NaN    NaN    NaN
+            1987  100.0  100.0  100.0  100.0    NaN    NaN    NaN    NaN    NaN    NaN
+            1988  100.0  100.0  100.0    NaN    NaN    NaN    NaN    NaN    NaN    NaN
+            1989  100.0  100.0    NaN    NaN    NaN    NaN    NaN    NaN    NaN    NaN
+            1990  100.0    NaN    NaN    NaN    NaN    NaN    NaN    NaN    NaN    NaN
+                   12     24     36     48     60     72     84     96     108    120    132    9999
+            1981  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1982  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1983  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1984  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1985  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1986  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1987  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1988  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1989  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+            1990  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0  200.0
+        """
+        if inplace:
+            xp = self.get_array_module()
+            fill_flag = self.nan_triangle[None, None, ...].astype(np.float64)
+            self.values = xp.broadcast_to(fill_flag * value, self.shape).copy()
+            return self
+        else:
+            obj = self.copy()
+            return obj.fill(value, True)

@@ -9,8 +9,9 @@ chainladder-python/
 │   ├── py.typed                    # PEP 561 marker (ships inline type hints)
 │   │
 │   ├── _config/                    # Package-wide configuration
-│   │   ├── options.py              # Datetime constants, package options
-│   │   └── deprecation.py          # Deprecation utilities
+│   │   ├── options.py              # Datetime and grain constants, package options
+│   │   ├── deprecation.py          # Deprecation utilities
+│   │   └── tests/
 │   │
 │   ├── core/                       # Triangle data structure
 │   │   ├── triangle.py             # Triangle (the public-facing class)
@@ -22,6 +23,7 @@ chainladder-python/
 │   │   ├── slice.py                # TriangleSlicer, Location, Ilocation, At, Iat, VirtualColumns
 │   │   ├── display.py              # TriangleDisplay (__repr__, _repr_html_)
 │   │   ├── io.py                   # TriangleIO, EstimatorIO (pickle, JSON, spreadsheet I/O)
+│   │   ├── style.py                # Styler (adapts pandas.io.formats.style.Styler)
 │   │   ├── typing.py               # TriangleProtocol, type aliases (BackendArray, etc.)
 │   │   ├── README.md               # Per-file summary of this subpackage
 │   │   └── tests/
@@ -62,7 +64,7 @@ chainladder-python/
 │   │   ├── bootstrap.py            # BootstrapODPSample (extends DevelopmentBase)
 │   │   ├── disposal.py             # DisposalRate, DisposalMixin
 │   │   ├── parallelogram.py        # ParallelogramOLF
-│   │   ├── trend.py                # Trend, TrendConstant
+│   │   ├── trend.py                # Trend
 │   │   └── tests/
 │   │
 │   ├── workflow/                   # Pipeline and ensemble utilities
@@ -74,7 +76,7 @@ chainladder-python/
 │   │   ├── sparse.py               # COO sparse array wrapper
 │   │   ├── cupy.py                 # CuPy GPU array shim
 │   │   ├── dask.py                 # Dask parallel shim
-│   │   ├── utility_functions.py    # num_to_nan, set_common_backend, etc.
+│   │   ├── utility_functions.py    # num_to_nan, set_common_backend, RandomStateMixin, etc.
 │   │   ├── weighted_regression.py  # WeightedRegression helper
 │   │   ├── triangle_weight.py      # Triangle weighting helpers
 │   │   ├── data/                   # Bundled sample datasets (CSV)
@@ -164,11 +166,14 @@ Each mixin that needs `TriangleProtocol` for type-checking purposes declares its
 ```python
 from typing import TYPE_CHECKING
 
+
 if TYPE_CHECKING:
     from chainladder.core.typing import TriangleProtocol
+
     _MixinBase = TriangleProtocol
 else:
     _MixinBase = object
+
 
 class TriangleMixin(_MixinBase):
     # Pyright sees TriangleProtocol as the base — self has .shape, .values, .sum, etc.
@@ -191,7 +196,9 @@ if TYPE_CHECKING:
     from chainladder import Triangle
     from chainladder.core.typing import TriangleProtocol
 
+
 def transform(X: TriangleProtocol) -> Triangle:
+    # transformer that conforms to scikit-learn requirements
     ...
 ```
 
@@ -222,7 +229,7 @@ sklearn.BaseEstimator
         ├── CaseOutstanding    development/outstanding.py
         ├── TweedieGLM         development/glm.py
         │     └── BarnettZehnwirth  development/barnzehn.py
-        ├── BootstrapODPSample adjustments/bootstrap.py
+        ├── BootstrapODPSample adjustments/bootstrap.py  (also extends RandomStateMixin)
         ├── DisposalRate       adjustments/disposal.py   (also extends DisposalMixin)
         │
         └── TailBase           tails/base.py       — appends tail column, extends DevelopmentBase
@@ -240,7 +247,7 @@ sklearn.BaseEstimator
               ├── Chainladder  methods/chainladder.py
               │     └── MackChainladder  methods/mack.py
               │
-              └── Benktander   methods/benktander.py
+              └── Benktander   methods/benktander.py  (also extends RandomStateMixin)
                     ├── BornhuetterFerguson  methods/bornferg.py
                     ├── CapeCod              methods/capecod.py
                     └── ExpectedLoss         methods/expectedloss.py
@@ -249,8 +256,7 @@ sklearn.BaseEstimator
 sklearn.BaseEstimator + TransformerMixin + EstimatorIO   (standalone transformers)
   ├── BerquistSherman     adjustments/berqsherm.py
   ├── ParallelogramOLF    adjustments/parallelogram.py
-  ├── Trend               adjustments/trend.py
-  └── TrendConstant       adjustments/trend.py
+  └── Trend               adjustments/trend.py
 
 
 sklearn.BaseEstimator

@@ -30,7 +30,7 @@ from chainladder.utils.sparse import sp
 from chainladder.adjustments.disposal import DisposalMixin
 from chainladder.development.incremental import IncrementalMixin
 
-from typing import Optional, TYPE_CHECKING
+from typing import Literal, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from chainladder import Triangle
@@ -76,7 +76,7 @@ class TriangleBase(
         .. testoutput::
 
             (1, 1, 10, 10)
-            (775, 6, 10, 10)
+            (779, 6, 10, 10)
         """
         return self.values.shape
 
@@ -142,8 +142,9 @@ class TriangleBase(
         index: str | list | None,
         columns: str | list,
         origin: str | list,
-        development: str | list,
-    ) -> tuple[None | list, None | list, None | list, None | list]:
+        valuation: str | list,
+        age: str,
+    ) -> tuple[None | list, None | list, None | list, None | list, None | list]:
         """Validate/sanitize inputs"""
 
         def str_to_list(arg: str | list) -> None | list:
@@ -157,18 +158,20 @@ class TriangleBase(
         index = str_to_list(index)
         columns = str_to_list(columns)
         origin = str_to_list(origin)
-        development = str_to_list(development)
+        development = str_to_list(valuation)
+        age = str_to_list(age)
         if not all(pd.api.types.is_numeric_dtype(dt) for dt in data[columns].dtypes):
             raise TypeError("column attribute must be numeric.")
         if data[columns].shape[1] != len(columns):
             raise AttributeError("Columns are required to have unique names")
-        return index, columns, origin, development
+        return index, columns, origin, development, age
 
     @staticmethod
     def _set_development(
         data: DataFrame,
-        development: list,
-        development_format: None | str,
+        development: None | list,
+        valuation_format: None | str,
+        age: None | list,
         origin_date: Series,
         origin_grain: str,
     ) -> Series:
@@ -178,31 +181,30 @@ class TriangleBase(
                 data=data,
                 fields=development,
                 period_end=True,
-                date_format=development_format,
-                allow_age=True,
+                date_format=valuation_format,
             )
-            if development_date is None:
-                # age in months relative to origin's period start, using the
-                # constructor's own origin_grain so fiscal-year anchors match
-                age: Series = pd.to_numeric(data[development[0]]).round().astype(int)
-                grain_base = origin_grain.split("-")[0]
-                if grain_base == "2Q":
-                    # no native pandas semiannual period; only calendar Jan/Jul anchors supported
-                    if origin_grain not in ("2Q", "2Q-DEC"):
-                        raise ValueError(
-                            "Development expressed as an age is not yet supported for a "
-                            f"non-calendar semiannual origin grain ({origin_grain})."
-                        )
-                    origin_period_start: Series = origin_date.apply(
-                        lambda d: d.replace(month=((d.month - 1) // 6) * 6 + 1, day=1)
+        elif age:
+            # age in months relative to origin's period start, using the
+            # constructor's own origin_grain so fiscal-year anchors match
+            age_series: Series = pd.to_numeric(data[age[0]]).round().astype(int)
+            grain_base = origin_grain.split("-")[0]
+            if grain_base == "2Q":
+                # no native pandas semiannual period; only calendar Jan/Jul anchors supported
+                if origin_grain not in ("2Q", "2Q-DEC"):
+                    raise ValueError(
+                        "Development expressed as an age is not yet supported for a "
+                        f"non-calendar semiannual origin grain ({origin_grain})."
                     )
-                else:
-                    origin_period_start = origin_date.dt.to_period(
-                        origin_grain
-                    ).dt.to_timestamp(how="s")
-                development_date = (
-                    origin_period_start.dt.to_period("M") + (age - 1)
-                ).dt.to_timestamp(how="e")
+                origin_period_start: Series = origin_date.apply(
+                    lambda d: d.replace(month=((d.month - 1) // 6) * 6 + 1, day=1)
+                )
+            else:
+                origin_period_start = origin_date.dt.to_period(
+                    origin_grain
+                ).dt.to_timestamp(how="s")
+            development_date = (
+                origin_period_start.dt.to_period("M") + (age_series - 1)
+            ).dt.to_timestamp(how="e")
         else:
             o_max: Timestamp = pd.Period(
                 value=origin_date.max(), freq=TriangleBase._get_grain(origin_date)
@@ -217,12 +219,47 @@ class TriangleBase(
         return col.map(dict(zip(unique, range(len(unique))))).values[None].T
 
     @staticmethod
+    def _check_duplicates(
+        sizes: Series, duplicates: Literal["sum", "raise", "warn"]
+    ) -> None:
+        """
+        Raise or warn when more than one input row falls in a triangle cell.
+
+        ``sizes`` holds the row count of each cell, keyed by origin date,
+        valuation date and then the index levels.
+        """
+        repeated = sizes[sizes > 1]
+        repeated = repeated.compute() if hasattr(repeated, "compute") else repeated
+        if len(repeated) == 0:
+            return
+        examples = []
+        for (origin, valuation, *index), rows in repeated.head(3).items():
+            key = index[0] if len(index) == 1 else tuple(index)
+            where = f"index {key!r}, " if index else ""
+            examples.append(
+                f"{where}origin {origin:%Y-%m-%d}, valuation {valuation:%Y-%m-%d} "
+                f"({rows} rows)"
+            )
+        n = len(repeated)
+        message = (
+            f"Found more than one input row in {n} triangle cell{'s' if n > 1 else ''}"
+            f"{', including ' if n > len(examples) else ': '}{'; '.join(examples)}."
+        )
+        if duplicates == "raise":
+            raise ValueError(message + " Use duplicates='sum' to add them together.")
+        # stacklevel=6 points the warning at the user's Triangle(...) call
+        # (warn -> this method -> _aggregate_data -> Triangle.__init__ -> the
+        # two argument-rename decorators -> user).
+        warnings.warn(message + " Their values were summed.", stacklevel=6)
+
+    @staticmethod
     def _aggregate_data(
         data,
         origin_date: Series,
         development_date: Series,
         index: list | None,
         columns: list,
+        duplicates: Literal["sum", "raise", "warn"] = "sum",
     ):
         """Summarize dataframe to the level specified in axes"""
         if type(data) != pd.DataFrame:  # noqa: E721
@@ -238,7 +275,7 @@ class TriangleBase(
                 warnings.warn(
                     _deprecated_backend_message("dask"),
                     DeprecationWarning,
-                    stacklevel=3,
+                    stacklevel=5,  # set to 5 to bypass the newly added deprecation decorators
                 )
             # Dask dataframes are mutated.
             data["__origin__"] = origin_date
@@ -246,6 +283,8 @@ class TriangleBase(
             key_gr = ["__origin__", "__development__"] + [
                 data[item] for item in ([] if not index else index)
             ]
+            if duplicates != "sum":
+                TriangleBase._check_duplicates(data.groupby(key_gr).size(), duplicates)
             data_agg = (
                 data
                 .groupby(key_gr)[columns]
@@ -259,6 +298,10 @@ class TriangleBase(
             key_gr: list = [origin_date, development_date] + [
                 data[item] for item in ([] if not index else index)
             ]
+            if duplicates != "sum":
+                TriangleBase._check_duplicates(
+                    data[columns].groupby(key_gr).size(), duplicates
+                )
             data_agg: DataFrame = (
                 data[columns]
                 .groupby(key_gr)[columns]
@@ -282,7 +325,9 @@ class TriangleBase(
         return data_agg
 
     @staticmethod
-    def _set_kdims(data_agg: DataFrame, index: list) -> tuple[np.ndarray, np.ndarray]:
+    def _factorize_index(
+        data_agg: DataFrame, index: list
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Sets the key dimension of the triangle.
 
@@ -302,15 +347,18 @@ class TriangleBase(
         """
 
         # Get unique values of index and assign an integer value to each one.
-        kdims: DataFrame = (
+        unique_keys: DataFrame = (
             data_agg[index].drop_duplicates().reset_index(drop=True).reset_index()
         )
 
         # Map these integers back to the agg data to generate a key index.
-        key_idx: np.ndarray = (
-            data_agg[index].merge(kdims, how="left", on=index)["index"].values[None].T
+        index_idx: np.ndarray = (
+            data_agg[index]
+            .merge(unique_keys, how="left", on=index)["index"]
+            .values[None]
+            .T
         )
-        return kdims.drop(labels="index", axis=1).values, key_idx
+        return unique_keys.drop(labels="index", axis=1).values, index_idx
 
     @staticmethod
     def _set_odims(
@@ -353,7 +401,7 @@ class TriangleBase(
     @staticmethod
     def _set_values(
         data_agg: DataFrame,
-        key_idx: np.ndarray,
+        index_idx: np.ndarray,
         columns: list,
         orig_idx: np.ndarray,
         dev_idx: np.ndarray,
@@ -368,7 +416,7 @@ class TriangleBase(
             tuple([np.concatenate((orig_idx, dev_idx), 1)] * len(columns)), 0
         )
         coords: np.ndarray = np.concatenate(
-            (np.concatenate(tuple([key_idx] * len(columns)), 0), val_idx, coords), 1
+            (np.concatenate(tuple([index_idx] * len(columns)), 0), val_idx, coords), 1
         )
         amts: np.ndarray = np.concatenate([
             data_agg[col].fillna(0).values for col in data_agg[columns]
@@ -474,7 +522,6 @@ class TriangleBase(
         fields: list,
         period_end: bool = False,
         date_format: Optional[str] = None,
-        allow_age: bool = False,
     ) -> Series | None:
         """
         For tabular form, this will take a set of data
@@ -532,10 +579,8 @@ class TriangleBase(
             if not matched_a_format and pd.api.types.is_numeric_dtype(datetime_arg):
                 # unformatted numeric input falls through to pandas treating it
                 # as nanoseconds since epoch, not an actual date
-                if allow_age:
-                    return None
                 raise ValueError(
-                    "Development lags could not be determined. This may be because development "
+                    "Development lags could not be determined. This may be because `valuation` "
                     "is expressed as an age where a date-like vector is required"
                 )
             target: Series = target_field.map(datetime_mapping)

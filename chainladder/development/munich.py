@@ -143,7 +143,7 @@ class MunichAdjustment(DevelopmentBase):
             obj, self._get_mcl_cdf(obj, self.munich_full_triangle_)
         )
         self.ldf_.is_cumulative = False
-        self.ldf_.valuation_date = pd.to_datetime(options.ULT_VAL)
+        self.ldf_.valuation_date = pd.Timestamp(options.ULT_VAL)
         self._map = {
             (list(X.columns).index(x)): (num % 2, num // 2)
             for num, x in enumerate(np.array(self.paid_to_incurred).flatten())
@@ -364,11 +364,11 @@ class MunichAdjustment(DevelopmentBase):
         cdf_triangle = cdf_triangle[..., -1:] / cdf_triangle[..., :-1]
         paid = [item[0] for item in p_to_i]
         for n, item in enumerate(paid):
-            idx = np.where(X.cdf_.vdims == item)[0][0]
+            idx = np.where(X.cdf_.columns == item)[0][0]
             obj.values[:, idx : idx + 1, ...] = cdf_triangle[0, :, n : n + 1, ...]
         incurred = [item[1] for item in p_to_i]
         for n, item in enumerate(incurred):
-            idx = np.where(X.cdf_.vdims == item)[0][0]
+            idx = np.where(X.cdf_.columns == item)[0][0]
             obj.values[:, idx : idx + 1, ...] = cdf_triangle[1, :, n : n + 1, ...]
         obj._set_slicers()
         return obj

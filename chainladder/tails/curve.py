@@ -9,7 +9,8 @@ import warnings
 
 
 class TailCurve(TailBase):
-    """Allows for extraploation of LDFs to form a tail factor.
+    """
+    Allows for extraploation of LDFs to form a tail factor.
 
     Parameters
     ----------
@@ -158,7 +159,8 @@ class TailCurve(TailBase):
         self.projection_period = projection_period
 
     def fit(self, X, y=None, sample_weight=None):
-        """Fit the model with X.
+        """
+        Fit the model with X.
 
         Parameters
         ----------
@@ -172,7 +174,6 @@ class TailCurve(TailBase):
         self : object
             Returns the instance itself.
         """
-
         X = X.copy()
         xp = X.get_array_module()
         if type(self.fit_period) is slice:
@@ -288,7 +289,7 @@ class TailCurve(TailBase):
         """Does not work with munich"""
         rows = self.ldf_.index.set_index(self.ldf_.key_labels).index
         return pd.DataFrame(
-            self._slope_[..., 0, 0], index=rows, columns=self.ldf_.vdims
+            self._slope_[..., 0, 0], index=rows, columns=self.ldf_.columns.to_list()
         )
 
     @property
@@ -296,5 +297,7 @@ class TailCurve(TailBase):
         """Does not work with munich"""
         rows = self.ldf_.index.set_index(self.ldf_.key_labels).index
         return pd.DataFrame(
-            self._intercept_[..., 0, 0], index=rows, columns=self.ldf_.vdims
+            self._intercept_[..., 0, 0],
+            index=rows,
+            columns=self.ldf_.columns.to_list(),
         )
