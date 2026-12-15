@@ -196,7 +196,6 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
                 f"process_dist must be 'gamma' or None, got {self.process_dist!r}."
             )
         self._record_random_state()
-        self.__dict__.pop("_sims_seed", None)
         if X.shape[1] > 1:
             from chainladder.utils.utility_functions import concat
 
@@ -205,10 +204,13 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
             # RandomState instance or a Generator is passed to every column.
             column_state = None if self.random_state is None else self.random_state_
             params = {**self.get_params(), "random_state": column_state}
-            out = [
-                BootstrapODPSample(**params).fit(X.iloc[:, i])
-                for i in range(X.shape[1])
-            ]
+            out = []
+            for i in range(X.shape[1]):
+                column = BootstrapODPSample(**params)
+                # The per-column fits skip the sims seed draw below, so a shared
+                # RandomState instance or Generator advances only once.
+                column._column = True
+                out.append(column.fit(X.iloc[:, i]))
             xp = X.get_array_module(out[0].design_matrix_)
             self.design_matrix_ = xp.concatenate(
                 [i.design_matrix_[None] for i in out], axis=0
@@ -264,6 +266,10 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
             # n_dev_params = X.shape[3] - 1
             # deg_free = n_obs - n_origin_params - n_dev_params
             # deg_free_adj_fctr = xp.sqrt(n_obs / deg_free)
+        if not vars(self).get("_column", False):
+            # Drawn once, after the residual draws, so the resampled triangles
+            # match a run that never draws it.
+            self._sims_seed = self._integer_seed(self.random_state_)
         return self
 
     def _get_simulation(self, X, exp_incr_triangle):
@@ -401,10 +407,6 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         X_new = X.copy()
         X_new = self.resampled_triangles_
         X_new.scale_ = self.scale_
-        if "_sims_seed" not in vars(self):
-            # Drawn once, after the residual draws, so the resampled triangles
-            # match a run that never draws it.
-            self._sims_seed = self._integer_seed(self.random_state_)
         X_new.random_state_ = self._sims_seed
         X_new.process_dist = self.process_dist
         return X_new
