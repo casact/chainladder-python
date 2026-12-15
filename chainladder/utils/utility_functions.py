@@ -1340,14 +1340,22 @@ class RandomStateMixin:
         """
         Return a random number generator for ``seed`` on the array module ``xp``.
 
-        ``sklearn.utils.check_random_state`` handles three of the accepted forms:
-        ``None`` gives the global ``np.random`` generator, an integer seeds a new
-        ``RandomState``, and a ``RandomState`` instance is returned as it is. A
-        ``Generator`` is also returned as it is. This serves numpy and every
-        module without a ``random.RandomState`` of its own, such as ``sparse``,
-        whose draws numpy then makes. A module that has one, such as cupy, gets a
-        ``RandomState`` built from ``seed`` unless ``seed`` is already one. A
-        ``Generator`` seeds it with an integer drawn from the ``Generator``.
+        For numpy and every module without a ``random.RandomState`` of its own,
+        such as ``sparse``, whose draws numpy then makes:
+
+        - ``None`` gives the global ``np.random`` generator.
+        - An integer seeds a new ``RandomState``.
+        - A ``RandomState`` instance is returned as it is.
+        - A ``Generator`` is returned as it is.
+
+        The first three go through ``sklearn.utils.check_random_state``.
+
+        For a module with its own ``random.RandomState``, such as cupy:
+
+        - A ``RandomState`` of that module is returned as it is.
+        - A ``Generator`` seeds a new ``RandomState`` with an integer drawn from
+          the ``Generator``.
+        - Any other seed builds a new ``RandomState`` from ``seed``.
         """
         if xp is np or not hasattr(getattr(xp, "random", None), "RandomState"):
             if isinstance(seed, np.random.Generator):
