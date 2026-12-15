@@ -819,11 +819,13 @@ class Pipeline(PipelineSL, EstimatorIO):
     def to_json(self):
         return json.dumps([
             {
-                "name": item[0],
-                "params": item[1].get_params(),
-                "__class__": item[1].__class__.__name__,
+                "name": name,
+                "params": step._json_params()
+                if isinstance(step, EstimatorIO)
+                else step.get_params(),
+                "__class__": step.__class__.__name__,
             }
-            for item in self.steps
+            for name, step in self.steps
         ])
 
 

@@ -306,6 +306,14 @@ class VotingChainladder(_BaseChainladderVoting, MethodBase):
         self.n_jobs = n_jobs
         self.verbose = verbose
 
+    def _json_params(self):
+        params = super()._json_params()
+        params["estimators"] = [
+            (name, estimator if isinstance(estimator, str) else estimator.to_json())
+            for name, estimator in self.estimators
+        ]
+        return params
+
     def fit(self, X, y=None, sample_weight=None):
         """
         Fit the estimators.
