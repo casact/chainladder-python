@@ -1,6 +1,7 @@
 # This Source Code Form is subject to the terms of the Mozilla Public
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
+from chainladder.development.incremental import IncrementalAdditive
 from chainladder.methods import MethodBase
 from chainladder.utils.utility_functions import RandomStateMixin
 import numpy as np
@@ -398,33 +399,36 @@ class Benktander(MethodBase, RandomStateMixin):
                 )
         X = self.X_.set_backend("numpy")
         cum = X.values if X.is_cumulative else X.incr_to_cum().values
-        incr = X.cum_to_incr().values if X.is_cumulative else X.values
         prior = self.expectation_.set_backend("numpy").values[..., 0]
         n_dev = cum.shape[-1]
         cdf = np.broadcast_to(
             self.cdf_.set_backend("numpy").values[..., 0:1, :n_dev],
             cum.shape[:2] + (1, n_dev),
         )
+        z = 1 / cdf[:, :, 0, :]
+        y = np.concatenate((np.diff(z, prepend=0.0, axis=-1), 1 - z[..., -1:]), axis=-1)
+        ia = self._fit_incremental_additive(X)
+        sigma2, var_y = ia._mack_variance(y, self.tail_cv)
         shape = cum.shape[:2]
         proc = np.full(shape + (cum.shape[2],), np.nan)
         est = np.full_like(proc, np.nan)
         tot_proc = np.full(shape, np.nan)
         tot_est = np.full(shape, np.nan)
-        sigma2 = np.full(shape + (n_dev + 1,), np.nan)
         for a in range(shape[0]):
             for b in range(shape[1]):
-                z = 1 / cdf[a, b, 0]
-                y = np.append(np.diff(z, prepend=0.0), 1 - z[-1])
-                s2, var_y = _mack_bf_parameters(
-                    incr[a, b], prior[a, b], y, self.tail_cv
-                )
                 observed = ~np.isnan(cum[a, b])
                 latest = np.where(
                     observed.any(-1), n_dev - 1 - np.argmax(observed[:, ::-1], -1), -1
                 )
-                out = _mack_bf_msep(prior[a, b], latest, y, s2, var_y, self.apriori_cv)
+                out = _mack_bf_msep(
+                    prior[a, b],
+                    latest,
+                    y[a, b],
+                    sigma2[a, b],
+                    var_y[a, b],
+                    self.apriori_cv,
+                )
                 proc[a, b], est[a, b], tot_proc[a, b], tot_est[a, b] = out
-                sigma2[a, b] = s2
         ult = self.ultimate_
         self.process_risk_ = self._mack_stat_triangle(ult, np.sqrt(proc))
         self.parameter_risk_ = self._mack_stat_triangle(ult, np.sqrt(est))
@@ -446,45 +450,24 @@ class Benktander(MethodBase, RandomStateMixin):
         s2_tri._set_slicers()
         self.bf_sigma2_ = s2_tri
 
+    def _fit_incremental_additive(self, X):
+        """
+        Fit a private IncrementalAdditive on X with the apriori ultimates as
+        exposure. The fit leaves out any trend or weights carried on X, so the
+        variance parameters come from the raw incrementals as in Mack (2008).
+        """
+        X = X.copy() if X.is_cumulative else X.incr_to_cum()
+        for name in ("trend_", "w_"):
+            X.__dict__.pop(name, None)
+        return IncrementalAdditive().fit(
+            X, sample_weight=self.expectation_.set_backend("numpy")
+        )
+
     @staticmethod
     def _mack_stat_triangle(template, values):
         obj = template.set_backend("numpy").copy()
         obj.values = values[..., None]
         return obj.set_backend(template.array_backend)
-
-
-def _mack_bf_parameters(incr, prior, y, tail_cv):
-    """
-    Estimate the Mack (2008) variance parameters for one triangle.
-
-    ``incr`` holds incremental losses by origin and development age, ``prior``
-    the apriori ultimates by origin and ``y`` the pattern increments with the
-    tail share last. Equation (4) gives ``s2`` for ages with at least two
-    observations. A least squares line of ``log(s2)`` on ``abs(y)`` fills the
-    other ages and the tail, and the tail gets 0 when its share is 0.
-    Equation (6) gives the variance of each pattern increment, and ``tail_cv``
-    sets the variance of the tail share.
-    """
-    n_dev = incr.shape[-1]
-    s2 = np.full(n_dev + 1, np.nan)
-    weight = np.zeros(n_dev)
-    ok_prior = np.isfinite(prior) & (prior > 0)
-    for k in range(n_dev):
-        seen = ~np.isnan(incr[:, k]) & ok_prior
-        weight[k] = prior[seen].sum()
-        if seen.sum() >= 2:
-            resid = (incr[seen, k] - prior[seen] * y[k]) ** 2 / prior[seen]
-            s2[k] = resid.sum() / (seen.sum() - 1)
-    fit = np.isfinite(s2) & (s2 > 0)
-    if fit.sum() >= 2:
-        slope, intercept = np.polyfit(np.abs(y[fit]), np.log(s2[fit]), 1)
-        fill = ~np.isfinite(s2)
-        s2[fill] = np.exp(intercept + slope * np.abs(y[fill]))
-    if y[-1] == 0:
-        s2[-1] = 0.0
-    with np.errstate(divide="ignore", invalid="ignore"):
-        var_y = np.append(s2[:n_dev] / weight, (tail_cv * y[-1]) ** 2)
-    return s2, var_y
 
 
 def _mack_bf_msep(prior, latest, y, s2, var_y, apriori_cv, corr_prior=None):
