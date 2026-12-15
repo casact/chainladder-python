@@ -28,6 +28,7 @@ from chainladder.utils.dask import dp
 from chainladder.utils.sparse import sp
 
 from chainladder.adjustments.disposal import DisposalMixin
+from chainladder.utils.utility_functions import RandomStateMixin
 
 from typing import Literal, Optional, TYPE_CHECKING
 
@@ -50,6 +51,7 @@ class TriangleBase(
     Common,
     ABC,
     DisposalMixin,
+    RandomStateMixin,
 ):
     """This class handles the initialization of a triangle"""
 

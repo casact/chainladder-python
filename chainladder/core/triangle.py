@@ -18,7 +18,6 @@ from chainladder.utils.sparse import sp
 from chainladder.core.slice import VirtualColumns
 from chainladder.core.correlation import DevelopmentCorrelation, ValuationCorrelation
 from chainladder.utils.utility_functions import (
-    RandomStateMixin,
     concat,
     num_to_nan,
     num_to_value,
@@ -53,7 +52,7 @@ if TYPE_CHECKING:
     from pandas.core.interchange.dataframe_protocol import DataFrame as DataFrameXchg
 
 
-class Triangle(TriangleBase, RandomStateMixin):
+class Triangle(TriangleBase):
     """
     The core data structure of the chainladder package
 
