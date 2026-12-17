@@ -39,3 +39,26 @@ def test_read_json_leaves_dict_params_to_fit():
     loaded = cl.read_json(dev.to_json())
     assert isinstance(loaded, cl.Development)
     assert list(loaded.n_periods.values()) == [2, -1]
+
+
+@pytest.mark.parametrize("pipeline", [False, True])
+def test_voting_json_round_trip(pipeline):
+    voting = cl.VotingChainladder(
+        estimators=[("bf", cl.BornhuetterFerguson(apriori=0.7)), ("unused", "drop")],
+        weights=[1, 0],
+    )
+    model = (
+        cl.Pipeline([("dev", cl.Development()), ("model", voting)])
+        if pipeline
+        else voting
+    )
+    loaded = cl.read_json(model.to_json())
+    if pipeline:
+        loaded = loaded.named_steps["model"]
+    assert isinstance(loaded, cl.VotingChainladder)
+    assert loaded.weights == voting.weights
+    (name, bf), dropped = loaded.estimators
+    assert name == "bf"
+    assert isinstance(bf, cl.BornhuetterFerguson)
+    assert bf.apriori == 0.7
+    assert dropped == ("unused", "drop")

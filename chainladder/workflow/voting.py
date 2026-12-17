@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+import json
 
 import numpy as np
 from chainladder.methods.base import MethodBase
@@ -305,6 +306,14 @@ class VotingChainladder(_BaseChainladderVoting, MethodBase):
         self.default_weighting = default_weighting
         self.n_jobs = n_jobs
         self.verbose = verbose
+
+    def to_json(self):
+        params = self.get_params(deep=False)
+        params["estimators"] = [
+            (name, estimator if isinstance(estimator, str) else estimator.to_json())
+            for name, estimator in self.estimators
+        ]
+        return json.dumps({"params": params, "__class__": self.__class__.__name__})
 
     def fit(self, X, y=None, sample_weight=None):
         """
