@@ -6,6 +6,7 @@ from sklearn.base import BaseEstimator
 from sklearn.pipeline import Pipeline as PipelineSL
 from sklearn.base import clone
 from chainladder.core.io import EstimatorIO
+from chainladder.workflow.voting import VotingChainladder
 from joblib import Parallel, delayed
 import numpy as np
 import pandas as pd
@@ -820,8 +821,8 @@ class Pipeline(PipelineSL, EstimatorIO):
         return json.dumps([
             {
                 "name": name,
-                "params": step._json_params()
-                if isinstance(step, EstimatorIO)
+                "params": json.loads(step.to_json())["params"]
+                if isinstance(step, VotingChainladder)
                 else step.get_params(),
                 "__class__": step.__class__.__name__,
             }

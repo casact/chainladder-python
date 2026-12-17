@@ -188,13 +188,9 @@ class EstimatorIO:
             Development
             3
         """
-        return json.dumps({
-            "params": self._json_params(),
-            "__class__": self.__class__.__name__,
-        })
-
-    def _json_params(self):
-        return {
+        params = self.get_params(deep=False)
+        params = {
             k: v.to_json() if isinstance(v, BaseEstimator) else v
-            for k, v in self.get_params(deep=False).items()
+            for k, v in params.items()
         }
+        return json.dumps({"params": params, "__class__": self.__class__.__name__})
