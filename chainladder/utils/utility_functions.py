@@ -1366,6 +1366,8 @@ class RandomStateMixin:
         if isinstance(seed, xp.random.RandomState):
             return seed
         if isinstance(seed, np.random.Generator):
+            # For cupy support: a numpy Generator cannot draw cupy arrays, so it
+            # seeds a cupy RandomState through one integer.
             seed = RandomStateMixin._integer_seed(seed)
         return xp.random.RandomState(seed)
 
