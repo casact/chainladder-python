@@ -290,7 +290,7 @@ class Development(DevelopmentBase):
         2007  1.629204       NaN       NaN       NaN       NaN       NaN       NaN       NaN       NaN       NaN
 
     Notice that the link ratios above 1.25 and below 1.0 are not dropped, unless there are 3 or more link ratios
-    remaining. For example, the 12-24 link ratio is not dropped because there are 2 valid non-NaN link ratios
+    remaining. For example, the 12-24 link ratio is not dropped because there is only 1 valid non-NaN link ratio
     remaining after removing all link ratios above 1.25 and below 1.0. While the 24-36 link ratio is dropped
     because there are still 3 valid non-NaN link ratios remaining after removing all link ratios above 1.25 and
     below 1.0.
