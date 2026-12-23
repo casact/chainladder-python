@@ -1,11 +1,12 @@
 from __future__ import annotations
+
 import operator
+
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import pytest
-
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from chainladder import Triangle
@@ -31,7 +32,7 @@ def test_arithmetic_ndarray_other_backend(raa: Triangle) -> None:
     other = np.ones(sparse_raa.shape)
     result = sparse_raa + other
     assert result.array_backend == "sparse"
-    assert result.set_backend("numpy") == raa + 1
+    assert result.set_backend("numpy").equals(raa + 1)
 
 
 def test_arithmetic_coo_other_backend(raa: Triangle) -> None:
@@ -52,7 +53,7 @@ def test_arithmetic_coo_other_backend(raa: Triangle) -> None:
     other = COO.from_numpy(np.ones(numpy_raa.shape))
     result = numpy_raa + other
     assert result.array_backend == "sparse"
-    assert result.set_backend("numpy") == raa + 1
+    assert result.set_backend("numpy").equals(raa + 1)
 
 
 def test_arithmetic_grain_mismatch_raises(raa: Triangle, qtr: Triangle) -> None:
@@ -78,6 +79,82 @@ def test_arithmetic_grain_mismatch_raises(raa: Triangle, qtr: Triangle) -> None:
         raa + qtr
 
 
+def _annual_triangle(start_month: int, scale: float) -> Triangle:
+    """Build a two-origin annual triangle whose years start in ``start_month``."""
+    import chainladder as cl
+
+    rows = []
+    for i, year in enumerate([2001, 2002]):
+        origin = pd.Timestamp(year, start_month, 1)
+        for age in range(1, 3 - i):
+            valuation = origin + pd.DateOffset(years=age) - pd.Timedelta(days=1)
+            rows.append({"origin": origin, "valuation": valuation, "paid": scale * age})
+    return cl.Triangle(
+        pd.DataFrame(rows),
+        origin="origin",
+        valuation="valuation",
+        columns="paid",
+        cumulative=True,
+    )
+
+
+@pytest.mark.parametrize("backend", ["numpy", "sparse"])
+@pytest.mark.parametrize("op", [operator.add, operator.sub, operator.mul])
+def test_arithmetic_origin_period_mismatch_raises(backend: str, op) -> None:
+    """
+    Arithmetic on triangles whose annual origins close in different months
+    raises an error that names both origin frequencies (#1649).
+
+    Parameters
+    ----------
+    backend : str
+        The array backend both triangles use.
+    op : callable
+        The arithmetic operator applied to the two triangles.
+
+    Returns
+    -------
+    None
+    """
+    jan = _annual_triangle(1, 100.0).set_backend(backend)
+    jul = _annual_triangle(7, 10.0).set_backend(backend)
+    assert jan.origin_grain == jul.origin_grain == "Y"
+    with pytest.raises(ValueError, match="Got origins of Y-DEC and Y-JUN."):
+        op(jan, jul)
+    with pytest.raises(ValueError, match="Got origins of Y-JUN and Y-DEC."):
+        op(jul, jan)
+
+
+def test_arithmetic_origin_period_check_allows_single_origin() -> None:
+    """
+    A single-origin triangle still broadcasts across a triangle whose origin
+    periods close in another month.
+
+    Returns
+    -------
+    None
+    """
+    jan = _annual_triangle(1, 100.0)
+    jul = _annual_triangle(7, 10.0)
+    result = jan - jul.sum("origin")
+    assert result.shape == jan.shape
+    assert str(result.origin.dtype) == "period[Y-DEC]"
+
+
+def test_arithmetic_same_origin_periods_still_work() -> None:
+    """
+    Triangles with the same origin periods combine as before.
+
+    Returns
+    -------
+    None
+    """
+    jul = _annual_triangle(7, 10.0)
+    result = jul + jul
+    assert result.shape == jul.shape
+    assert np.allclose(np.nan_to_num(result.values), 2 * np.nan_to_num(jul.values))
+
+
 def test_non_overlapping_odims(raa: Triangle) -> None:
     """
     Union of same-shape triangles with non-overlapping origin rows.
@@ -94,7 +171,7 @@ def test_non_overlapping_odims(raa: Triangle) -> None:
     a = raa.iloc[..., :5, :]
     b = raa.iloc[..., 5:, :]
     result = a + b
-    assert result == raa
+    assert result.equals(raa)
 
 
 def test_arithmetic_union_val_tri(raa: Triangle) -> None:
@@ -116,7 +193,7 @@ def test_arithmetic_union_val_tri(raa: Triangle) -> None:
     result = a + b
     assert isinstance(result.ddims, pd.DatetimeIndex)
     assert result.shape == val_raa.shape
-    assert result == val_raa
+    assert result.equals(val_raa)
 
 
 def test_origin_broadcasting(raa: Triangle) -> None:
@@ -136,22 +213,66 @@ def test_origin_broadcasting(raa: Triangle) -> None:
     single_origin["values"] = 500
     result = raa + single_origin
     assert result.shape == raa.shape
-    assert result == raa + 500
+    assert result.equals(raa + 500)
+
+
+@pytest.mark.parametrize(
+    "op", [operator.add, operator.sub, operator.mul, operator.truediv]
+)
+def test_one_axis_broadcasting_with_union(clrd: Triangle, op) -> None:
+    """
+    A one-origin operand with fewer development periods, or a one-development
+    operand with fewer origins, applies its values to every origin or
+    development period of the other operand, with or without a single index
+    and column (#1574). In the period the short operand lacks, addition and
+    subtraction treat it as 0, and multiplication and division give NaN.
+
+    Parameters
+    ----------
+    clrd: Triangle
+        The clrd sample data set fixture.
+    op: Callable
+        The arithmetic operator under test.
+
+    Returns
+    -------
+    None
+    """
+    origin_case = np.s_[..., :-1], np.s_[..., -1:]
+    development_case = np.s_[..., :-1, :], np.s_[..., -1:, :]
+    for short, (overlap, gap) in (
+        (clrd.iloc[..., :-1].sum("origin"), origin_case),
+        (clrd.iloc[:1, :1, :, :-1].sum("origin"), origin_case),
+        (clrd.iloc[..., :-1, :].sum("development"), development_case),
+        (clrd.iloc[:1, :1, :-1, :].sum("development"), development_case),
+    ):
+        for column in short.columns:
+            short[column] = 500
+        for result, expected, gap_operands in (
+            (op(clrd, short), op(clrd.iloc[overlap], 500), (clrd.iloc[gap], 0)),
+            (op(short, clrd), op(500, clrd.iloc[overlap]), (0, clrd.iloc[gap])),
+        ):
+            assert result.shape == clrd.shape
+            assert result.iloc[overlap].equals(expected)
+            if op in (operator.add, operator.sub):
+                assert result.iloc[gap].equals(op(*gap_operands))
+            else:
+                assert np.isnan(result.iloc[gap].set_backend("numpy").values).all()
 
 
 def test_arithmetic_union(raa):
     assert raa.shape == (raa - raa[raa.valuation < "1987"]).shape
-    assert raa[raa.valuation < "1986"] + raa[raa.valuation >= "1986"] == raa
+    assert (raa[raa.valuation < "1986"] + raa[raa.valuation >= "1986"]).equals(raa)
 
 
 def test_arithmetic_across_keys(qtr):
-    assert (qtr.sum(1) - qtr.iloc[:, 0]) == qtr.iloc[:, 1]
+    assert (qtr.sum(1) - qtr.iloc[:, 0]).equals(qtr.iloc[:, 1])
 
 
 def test_arithmetic_1(raa):
     x = raa
-    assert -(((x / x) + 0) * x) == -(+x)
-    assert 1 - (x / x) == 0 * x * 0
+    assert (-(((x / x) + 0) * x)).equals(-(+x))
+    assert (1 - (x / x)).equals(0 * x * 0)
 
 
 def test_eq_non_triangle(raa: Triangle) -> None:
@@ -167,10 +288,58 @@ def test_eq_non_triangle(raa: Triangle) -> None:
     -------
     None
     """
-    assert (raa == 42) is False
-    assert (raa == "foo") is False
+    with pytest.warns(FutureWarning):
+        assert (raa == 42) is False
+    with pytest.warns(FutureWarning):
+        assert (raa == "foo") is False
     # Ruff will flag "raa == None", so we call the dunder directly.
-    assert raa.__eq__(None) is False
+    with pytest.warns(FutureWarning):
+        assert raa.__eq__(None) is False
+    assert raa.equals(42) is False
+    assert raa.equals("foo") is False
+    assert raa.equals(None) is False
+
+
+def test_equals_compares_values(raa: Triangle) -> None:
+    """
+    ``equals`` compares the values of two triangles and returns a bool. See #1395.
+
+    Parameters
+    ----------
+    raa: Triangle
+        The raa sample data set fixture.
+
+    Returns
+    -------
+    None
+    """
+    assert raa.equals(raa.copy()) is True
+    assert raa.equals(raa * 2) is False
+    assert raa.set_backend("numpy").equals(raa.set_backend("sparse")) is True
+
+
+@pytest.mark.parametrize("op", [operator.eq, operator.ne])
+def test_eq_and_ne_warn_and_match_equals(raa: Triangle, op) -> None:
+    """
+    ``==`` and ``!=`` warn that their behavior will change, and still give the
+    whole-triangle answer that ``equals`` gives. See #1395.
+
+    Parameters
+    ----------
+    raa: Triangle
+        The raa sample data set fixture.
+    op: Callable
+        ``operator.eq`` or ``operator.ne``.
+
+    Returns
+    -------
+    None
+    """
+    for other in (raa.copy(), raa * 2):
+        expected = raa.equals(other) if op is operator.eq else not raa.equals(other)
+        with pytest.warns(FutureWarning, match=r"renamed to 'equals' in 1\.0\.0"):
+            result = op(raa, other)
+        assert result is expected
 
 
 def test_pow_groupby(clrd: Triangle) -> None:
@@ -209,7 +378,7 @@ def test_vector_division(raa: Triangle) -> None:
     for i in range(raa.shape[2]):
         orig = raa.iloc[..., i : i + 1, :]
         ld = raa.latest_diagonal.iloc[..., i : i + 1, :]
-        assert result.iloc[..., i : i + 1, :] == ld / orig
+        assert result.iloc[..., i : i + 1, :].equals(ld / orig)
 
 
 def test_multiindex_broadcast(clrd):
@@ -263,7 +432,7 @@ def test_index_broadcasting5(clrd):
     a = clrd["CumPaidLoss"].iloc[:300]
     b = clrd["CumPaidLoss"].iloc[300:]
     c = a + b
-    assert c.sort_index() == clrd["CumPaidLoss"].sort_index()
+    assert c.sort_index().equals(clrd["CumPaidLoss"].sort_index())
 
 
 def test_index_broadacsting6(clrd):
@@ -271,7 +440,7 @@ def test_index_broadacsting6(clrd):
     b = clrd["CumPaidLoss"].iloc[50:150]
     c = clrd["CumPaidLoss"].iloc[50:100]
     d = a + b - c
-    assert d.sort_index() == clrd["CumPaidLoss"].iloc[:150].sort_index()
+    assert d.sort_index().equals(clrd["CumPaidLoss"].iloc[:150].sort_index())
 
 
 def test_index_broadcasting_ambiguous(clrd: Triangle) -> None:
@@ -312,11 +481,10 @@ def test_prep_columns_reindexes_superset(clrd: Triangle) -> None:
     y = clrd[["CumPaidLoss", "IncurLoss"]]
     for result in [x + y, y + x]:
         assert set(result.columns) == {"CumPaidLoss", "EarnedPremNet", "IncurLoss"}
-        assert (
-            result[["CumPaidLoss", "IncurLoss"]]
-            == clrd[["CumPaidLoss", "IncurLoss"]] * 2
+        assert result[["CumPaidLoss", "IncurLoss"]].equals(
+            clrd[["CumPaidLoss", "IncurLoss"]] * 2
         )
-        assert result["EarnedPremNet"] == clrd["EarnedPremNet"]
+        assert result["EarnedPremNet"].equals(clrd["EarnedPremNet"])
 
 
 def test_overlapping_columns_and_origins_union_both_axes(clrd: Triangle) -> None:
@@ -348,23 +516,21 @@ def test_overlapping_columns_and_origins_union_both_axes(clrd: Triangle) -> None
         both = both[both.origin <= "1993"]
         expected = c[c.origin >= "1990"]
         expected = expected[expected.origin <= "1993"]
-        assert both["IncurLoss"] == expected["IncurLoss"] * 2
+        assert both["IncurLoss"].equals(expected["IncurLoss"] * 2)
 
         a_only = result[result.origin <= "1989"]
-        assert a_only["IncurLoss"] == c[c.origin <= "1989"]["IncurLoss"]
+        assert a_only["IncurLoss"].equals(c[c.origin <= "1989"]["IncurLoss"])
 
         b_only = result[result.origin >= "1994"]
-        assert b_only["IncurLoss"] == c[c.origin >= "1994"]["IncurLoss"]
+        assert b_only["IncurLoss"].equals(c[c.origin >= "1994"]["IncurLoss"])
 
-        assert (
-            result["CumPaidLoss"][result.origin <= "1993"]
-            == c["CumPaidLoss"][c.origin <= "1993"]
+        assert result["CumPaidLoss"][result.origin <= "1993"].equals(
+            c["CumPaidLoss"][c.origin <= "1993"]
         )
         assert np.isnan(result["CumPaidLoss"][result.origin >= "1994"].values).all()
 
-        assert (
-            result["EarnedPremDIR"][result.origin >= "1990"]
-            == c["EarnedPremDIR"][c.origin >= "1990"]
+        assert result["EarnedPremDIR"][result.origin >= "1990"].equals(
+            c["EarnedPremDIR"][c.origin >= "1990"]
         )
         assert np.isnan(result["EarnedPremDIR"][result.origin <= "1989"].values).all()
 

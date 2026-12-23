@@ -582,8 +582,11 @@ def test_highlight_diagonal_explicit_dates(raa, val_arg) -> None:
     styled = {k for k, v in styler.ctx.items() if v}
 
     target_period = pd.Period("1988", freq=raa.origin.freq)
-    val_periods = raa.valuation.to_period(raa.origin.freq).values.reshape(
-        raa.shape[-2:], order="F"
+    val_periods = (
+        raa.valuation
+        .to_period(raa.origin.freq)
+        .to_numpy()
+        .reshape(raa.shape[-2:], order="F")
     )
     expected = {
         (r, c)
@@ -877,3 +880,38 @@ def test_apply_from_triangle_sparse_mask(raa) -> None:
     styler_bool._compute()
     styled_bool = {k for k, v in styler_bool.ctx.items() if v}
     assert styled_bool == {(0, 0)}
+
+
+def test_format_preserves_empty_na_rep(raa) -> None:
+    """
+    Check that calling .format() on a Triangle Styler keeps unobserved
+    lower-triangle cells empty by default rather than exposing "nan".
+
+    Parameters
+    ----------
+    raa: Triangle
+        The raa sample data set.
+
+    Returns
+    -------
+    None
+    """
+    styler = raa.style.format("{:,.0f}")
+    assert "nan" not in styler.to_html()
+
+
+def test_format_allows_custom_na_rep(raa) -> None:
+    """
+    Check that an explicit na_rep argument is respected by .format().
+
+    Parameters
+    ----------
+    raa: Triangle
+        The raa sample data set.
+
+    Returns
+    -------
+    None
+    """
+    styler = raa.style.format("{:,.0f}", na_rep="-")
+    assert ">-<" in styler.to_html()

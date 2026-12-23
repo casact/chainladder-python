@@ -14,7 +14,7 @@ class BornhuetterFerguson(Benktander):
         Multiplier for the `sample_weight` used in the Bornhuetter Ferguson
         method. If `sample_weight` is already an apriori measure of ultimate,
         then use 1.0.
-        The recommended pratice is to seperate the model parameter assumption
+        The recommended practice is to separate the model parameter assumption
         and data apart.
         For example, if the apriori s 80% of premium, it is recommended to set
         the aprior as 0.8 and leave the premium data in `sample_weight` argument
@@ -23,13 +23,18 @@ class BornhuetterFerguson(Benktander):
         Standard deviation of the apriori.  When used in conjunction with the
         bootstrap model, the model samples aprioris from a lognormal distribution
         using this argument as a standard deviation.
-    random_state: int, RandomState instance or None, optional (default=None)
+    random_state: int, RandomState instance, Generator or None, optional (default=None)
         Seed for sampling from the apriori distribution.  This is ignored when
         using as a deterministic method.
         If int, random_state is the seed used by the random number generator;
-        If RandomState instance, random_state is the random number generator;
-        If None, the random number generator is the RandomState instance used
-        by np.random.
+        If a RandomState instance or a Generator from ``np.random.default_rng``,
+        random_state is the random number generator;
+        If None, ``fit`` draws an integer seed from the RandomState instance
+        used by np.random and keeps it as ``random_state_``, and each
+        ``predict`` draws a new seed the same way, so its aprioris differ from
+        the fit's. Pass an integer to get the same aprioris from ``fit`` and
+        every ``predict``. A RandomState instance or a Generator keeps advancing, so each
+        ``predict`` continues its sequence.
 
     Attributes
     ----------
@@ -37,6 +42,11 @@ class BornhuetterFerguson(Benktander):
         The ultimate losses per the method
     ibnr_: Triangle
         The IBNR per the method
+    random_state_: int, RandomState instance, Generator or None
+        The seed the apriori draws used: ``random_state`` when it is an integer,
+        a RandomState instance or a Generator, otherwise the integer ``fit`` drew. Passing
+        it back as ``random_state`` repeats the draws. It is ``random_state``
+        itself when ``apriori_sigma`` is 0, since no draw is made.
 
     See Also
     --------
@@ -78,7 +88,7 @@ class BornhuetterFerguson(Benktander):
         1989  18585.219714
         1990  24861.068855
 
-    One might be tempted to set never set the aprior and modify the sample_weight directly, and they will result in the same answer, but this is not the recommended practice. It not only add confusion, but it alos mixes the model parameter assumption and data together.
+    One might be tempted to set never set the aprior and modify the sample_weight directly, and they will result in the same answer, but this is not the recommended practice. It not only add confusion, but it also mixes the model parameter assumption and data together.
 
     .. testcode::
 

@@ -9,7 +9,7 @@ import os
 import warnings
 
 from io import StringIO
-from typing import TYPE_CHECKING, Optional, Union
+from typing import TYPE_CHECKING, Literal, Optional, Union
 
 import dill
 import numpy as np
@@ -278,6 +278,7 @@ def read_csv(
     pattern=False,
     trailing: bool = True,
     age: Optional[str] = None,
+    duplicates: Literal["sum", "raise", "warn"] = "sum",
     *args,
     **kwargs,
 ) -> Triangle:
@@ -325,6 +326,9 @@ def read_csv(
         ensure the most recent origin period is a full period and the oldest
         origin is partial. If full origin periods are present in the data, then
         trailing has no effect.
+    duplicates: {'sum', 'raise', 'warn'}, default 'sum'
+        What to do when more than one row falls in the same triangle cell:
+        ``'sum'``, ``'raise'`` or ``'warn'``. See :class:`~chainladder.Triangle`.
     """
 
     from chainladder import Triangle
@@ -349,6 +353,7 @@ def read_csv(
         array_backend=array_backend,
         pattern=pattern,
         trailing=trailing,
+        duplicates=duplicates,
     )
 
     return local_triangle
@@ -393,13 +398,11 @@ def read_json(json_str, array_backend=None):
         array_backend = options.ARRAY_BACKEND
     json_dict = json.loads(json_str)
     if type(json_dict) is list:
-        import chainladder as cl
-
         return Pipeline(
             steps=[
                 (
                     item["name"],
-                    cl.__dict__[item["__class__"]]().set_params(**item["params"]),
+                    _estimator_from_json(item["__class__"], item["params"]),
                 )
                 for item in json_dict
             ]
@@ -444,9 +447,21 @@ def read_json(json_str, array_backend=None):
         else:
             return tri
     else:
-        import chainladder as cl
+        return _estimator_from_json(json_dict["__class__"], json_dict["params"])
 
-        return cl.__dict__[json_dict["__class__"]]().set_params(**json_dict["params"])
+
+def _estimator_from_json(class_name, params):
+    """
+    Build the chainladder estimator named ``class_name`` with ``params`` and
+    check the parameter values it can check without a triangle.
+    """
+    import chainladder as cl
+
+    estimator = cl.__dict__[class_name]().set_params(**params)
+    # Only estimators with parameter checks define the hook.
+    if hasattr(estimator, "_check_param_values"):
+        estimator._check_param_values()
+    return estimator
 
 
 def _origin_periods(index, grain):
@@ -1370,3 +1385,137 @@ def _get_axis_name(axis: int | str) -> str:
         Canonical axis name ('index', 'columns', 'origin', 'development').
     """
     return _axis_orders[_get_axis_number(axis)]
+
+
+class RandomStateMixin:
+    """
+    Seed handling shared by estimators that take a ``random_state`` parameter
+    and by the triangles ``BootstrapODPSample`` returns.
+
+    ``fit`` calls ``_record_random_state`` to store the seed its draws use as
+    ``random_state_``, and the draws get their generator from
+    ``_get_random_state``. A seed can be an integer, ``None``, a
+    ``RandomState`` instance or a ``Generator`` from ``np.random.default_rng``.
+    The static helpers below build generators and seeds, and a triangle uses
+    them to draw process variance from the seed it carries as
+    ``random_state_``.
+    """
+
+    @staticmethod
+    def _check_random_state(
+        seed: int | np.random.RandomState | np.random.Generator | None,
+        xp: ModuleType = np,
+    ) -> np.random.RandomState | np.random.Generator:
+        """
+        Return a random number generator for ``seed`` on the array module ``xp``.
+
+        For numpy and every module without a ``random.RandomState`` of its own,
+        such as ``sparse``, whose draws numpy then makes:
+
+        - ``None`` gives the global ``np.random`` generator.
+        - An integer seeds a new ``RandomState``.
+        - A ``RandomState`` instance is returned as it is.
+        - A ``Generator`` is returned as it is.
+
+        The first three go through ``sklearn.utils.check_random_state``.
+
+        For a module with its own ``random.RandomState``, such as cupy:
+
+        - A ``RandomState`` of that module is returned as it is.
+        - A ``Generator`` seeds a new ``RandomState`` with an integer drawn from
+          the ``Generator``.
+        - Any other seed builds a new ``RandomState`` from ``seed``.
+        """
+        if xp is np or not hasattr(getattr(xp, "random", None), "RandomState"):
+            if isinstance(seed, np.random.Generator):
+                return seed
+            from sklearn.utils import check_random_state
+
+            return check_random_state(seed)
+        if isinstance(seed, xp.random.RandomState):
+            return seed
+        if isinstance(seed, np.random.Generator):
+            # For cupy support: a numpy Generator cannot draw cupy arrays, so it
+            # seeds a cupy RandomState through one integer.
+            seed = RandomStateMixin._integer_seed(seed)
+        return xp.random.RandomState(seed)
+
+    @staticmethod
+    def _process_variance_seed(
+        seed: int | np.random.RandomState | np.random.Generator | None,
+    ) -> int | np.random.RandomState | np.random.Generator | None:
+        """
+        Return the seed for the process-variance draws that follow the draws
+        seeded by ``seed``.
+
+        An integer seed is offset by 1 so the two sets of draws differ, including
+        for seed 0. A ``RandomState`` instance, a ``Generator`` or ``None`` is
+        passed through.
+        """
+        if isinstance(seed, (int, np.integer)):
+            return int(seed) + 1
+        return seed
+
+    @staticmethod
+    def _record_seed(
+        seed: int | np.random.RandomState | np.random.Generator | None,
+    ) -> int | np.random.RandomState | np.random.Generator:
+        """
+        Return the seed a fit records as ``random_state_``.
+
+        For ``None``, one integer is drawn from the global ``np.random`` generator,
+        so ``np.random.seed`` still repeats a run and the drawn integer can be
+        passed back as ``random_state``. An integer, a ``RandomState`` instance
+        or a ``Generator`` is returned as it is.
+        """
+        if seed is None:
+            return int(np.random.randint(np.iinfo(np.int32).max))
+        return seed
+
+    @staticmethod
+    def _integer_seed(
+        seed: int | np.random.RandomState | np.random.Generator | None,
+    ) -> int:
+        """
+        Return an integer seed for ``seed``.
+
+        An integer is returned as it is. ``None`` draws one integer from the
+        global ``np.random`` generator, a ``RandomState`` instance draws one from
+        itself, and a ``Generator`` draws one from itself. Draws seeded by the
+        result repeat each time, while draws from an instance or a
+        ``Generator`` would advance it.
+        """
+        if isinstance(seed, (int, np.integer)):
+            return int(seed)
+        high = np.iinfo(np.int32).max
+        if isinstance(seed, np.random.Generator):
+            return int(seed.integers(high))
+        if seed is None:
+            return int(np.random.randint(high))
+        return int(seed.randint(high))
+
+    def _record_random_state(self, draws: bool = True) -> None:
+        """
+        Set ``random_state_`` from ``random_state``.
+
+        When ``draws`` is true, the seed comes from ``_record_seed``, which
+        draws an integer for ``None``. A fit that makes no random draws passes
+        ``draws=False`` and keeps ``random_state`` as it is.
+        """
+        self.random_state_ = (
+            self._record_seed(self.random_state) if draws else self.random_state
+        )
+
+    def _get_random_state(
+        self, xp: ModuleType = np
+    ) -> np.random.RandomState | np.random.Generator:
+        """
+        Return a generator for the seed ``fit`` recorded, on the array module ``xp``.
+
+        Before a fit has recorded a seed, ``random_state`` is used. Draws made
+        after the fit, such as in ``predict``, take their generator from
+        ``random_state`` through ``_check_random_state`` instead.
+        """
+        if "random_state_" in vars(self):
+            return self._check_random_state(self.random_state_, xp)
+        return self._check_random_state(self.random_state, xp)

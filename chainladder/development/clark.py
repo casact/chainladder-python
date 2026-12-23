@@ -3,6 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 from __future__ import annotations
 
+import warnings
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -127,7 +128,7 @@ class ClarkLDF(DevelopmentBase):
         prodliab        0.671
         wkcomp          0.698
 
-    The ``clrd`` sample holds 775 company-level triangles, and most
+    The ``clrd`` sample holds 779 company-level triangles, and most
     individual companies are too small to support their own curve fit.
     Rather than running a separate optimization on each thin triangle, the
     actuary can pass ``groupby`` to pool the companies into one fit per
@@ -145,7 +146,7 @@ class ClarkLDF(DevelopmentBase):
     .. testoutput::
         :options: +NORMALIZE_WHITESPACE
 
-        775
+        779
                   CumPaidLoss
         LOB
         comauto         1.08
@@ -279,6 +280,7 @@ class ClarkLDF(DevelopmentBase):
         ]
 
         params = []
+        index_labels = X.index.set_index(X.key_labels).index
         for idx in range(len(X.index)):
             idx_params = []
             for col in range(len(X.columns)):
@@ -314,11 +316,17 @@ class ClarkLDF(DevelopmentBase):
                 else:
                     x0 = xp.array([[[[1.0, age_interval]]]])
                     bounds = ((1e-6, None), (1e-6, None))
-                idx_params.append(
-                    minimize(fun=solver, x0=x0.flatten(), bounds=bounds).x.reshape(
-                        1, 1, 1, -1
+                result = minimize(fun=solver, x0=x0.flatten(), bounds=bounds)
+                if not result.success:
+                    warnings.warn(
+                        "ClarkLDF optimization did not converge for triangle "
+                        f"{index_labels[idx]!r} (column {X.columns[col]!r}): "
+                        f"{result.message} (status {result.status}). "
+                        "The fitted omega_ and theta_ may be unreliable.",
+                        UserWarning,
+                        stacklevel=2,
                     )
-                )
+                idx_params.append(result.x.reshape(1, 1, 1, -1))
             params.append(xp.concatenate(idx_params, axis=1))
         params = xp.concatenate(params, axis=0)
         cdf = self._G(
@@ -331,8 +339,8 @@ class ClarkLDF(DevelopmentBase):
         obj.is_cumulative = False
         obj._set_slicers()
         self.ldf_ = obj
-        self.ldf_.valuation_date = pd.to_datetime(options.ULT_VAL)
-        rows = X.index.set_index(X.key_labels).index
+        self.ldf_.valuation_date = pd.Timestamp(options.ULT_VAL)
+        rows = index_labels
         self.omega_ = pd.DataFrame(
             params[..., 0, 0], index=rows, columns=X.columns.to_list()
         )

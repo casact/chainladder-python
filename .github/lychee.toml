@@ -6,7 +6,7 @@ timeout = 30
 host_concurrency = 4
 accept = ["200..=299", "403", "429"]
 
-extensions = ["cff", "html", "ipynb", "md", "py", "rst", "toml", "yaml", "yml"]
+extensions = ["bib", "cff", "html", "ipynb", "md", "py", "rst", "toml", "yaml", "yml"]
 hidden = true
 
 exclude_path = [
@@ -22,6 +22,9 @@ remap = [
 
 exclude = [
     '^https?://(www\.)?example\.(com|org)',
+    '\.(csv|dtd)/$',
+    'creativecommons\.org/ns#\\$',
+    '\$REPO',
     '^https://api\.github\.com/',
     '/n$',
     '\\n$',
