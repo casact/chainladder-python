@@ -259,6 +259,20 @@ class DevelopmentML(DevelopmentBase):
             cumulative=not self.fit_incrementals,
         ).dropna(), out
 
+    def _prep_base(self, X):
+        """Return cumulative base triangle retaining cells that are non-NaN in X."""
+        backend = "cupy" if X.array_backend == "cupy" else "numpy"
+        X_ = X.set_backend(backend)
+        obj = X_.incr_to_cum()
+        xp = obj.get_array_module()
+        # incr_to_cum turns zero cumulative sums into NaN, which would drop
+        # cells whose values are genuinely 0 (e.g. log(1) in BarnettZehnwirth).
+        keep = (~xp.isnan(obj.values)) | (~xp.isnan(X_.values))
+        obj.values = xp.where(
+            keep, xp.where(xp.isnan(obj.values), 1.0, obj.values), xp.nan
+        )
+        return obj
+
     def _prep_X_ml(self, X):  # noqa: N802
         """Preps Triangle data ahead of the pipeline"""
         if self.fit_incrementals:
@@ -270,8 +284,8 @@ class DevelopmentML(DevelopmentBase):
                 lag = X[i[2]].shift(i[1])
                 X_[i[0]] = lag[lag.valuation <= X.valuation_date]
         df_base = (
-            X
-            .incr_to_cum()
+            self
+            ._prep_base(X)
             .to_frame(keepdims=True, implicit_axis=True, origin_as_datetime=True)
             .reset_index()
             .iloc[:, :-1]
@@ -293,7 +307,7 @@ class DevelopmentML(DevelopmentBase):
         # _prep_X_ml builds one row per cell of the cumulative triangle. An
         # incremental triangle can leave some of those cells empty, so the
         # weights come from the cumulative triangle to get the same rows.
-        obj = X.set_backend(backend).incr_to_cum()
+        obj = self._prep_base(X)
         weight_base = (~np.isnan(obj.values)).astype(float)
         weight = weight_base.copy()
         weight = (

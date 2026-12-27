@@ -2,6 +2,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from chainladder import options
@@ -10,6 +12,27 @@ from chainladder.development.glm import TweedieGLM
 from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import Pipeline
 from chainladder.utils.utility_functions import PatsyFormula, ptf_formula
+
+
+def _log_incrementals(X):
+    """Return log-incrementals, fit triangle, and observed/positive masks."""
+    backend = "cupy" if X.array_backend == "cupy" else "numpy"
+    X_ = X.set_backend(backend)
+    inc = X_.cum_to_incr()
+    cum = X_.incr_to_cum()
+    xp = inc.get_array_module()
+    inc_vals = inc.values
+    cum_vals = cum.values
+    observed = (~xp.isnan(cum_vals)) | (~xp.isnan(inc_vals))
+    positive = xp.isfinite(inc_vals) & (inc_vals > 0)
+    tri = inc.copy()
+    tri.values = xp.where(positive, xp.log(xp.where(positive, inc_vals, 1.0)), xp.nan)
+    # Keep observed non-positive cells non-NaN (0.0) for DevelopmentML so
+    # _prep_base retains them (with weight 0) even when the cumulative log-sum
+    # is 0 or the first development period is non-positive.
+    tri_fit = tri.copy()
+    tri_fit.values = xp.where(observed & ~positive, 0.0, tri.values)
+    return tri, tri_fit, observed, positive
 
 
 class BarnettZehnwirth(TweedieGLM):
@@ -159,7 +182,23 @@ class BarnettZehnwirth(TweedieGLM):
         """
         if max(X.shape[:2]) > 1:
             raise ValueError("Only single index/column triangles are supported")
-        tri = X.cum_to_incr().log()
+        tri, tri_fit, observed, positive = _log_incrementals(X)
+        xp = tri.get_array_module()
+        n_excluded = int(xp.sum(observed & ~positive))
+        if n_excluded:
+            warnings.warn(
+                f"BarnettZehnwirth excluded {n_excluded} non-positive incremental "
+                "observation(s) because log(x) is undefined for x <= 0.",
+                UserWarning,
+                stacklevel=2,
+            )
+        pos_w = tri.copy()
+        if sample_weight is not None:
+            backend = "cupy" if X.array_backend == "cupy" else "numpy"
+            sw_vals = sample_weight.set_backend(backend).values
+            pos_w.values = xp.where(positive, sw_vals, 0.0)
+        else:
+            pos_w.values = positive.astype(float)
         response = X.columns[0] if not self.response else self.response
         if not self.formula:
             self.formula = ptf_formula(
@@ -177,7 +216,7 @@ class BarnettZehnwirth(TweedieGLM):
             drop=self.drop,
             drop_valuation=self.drop_valuation,
             weighted_step="model",
-        ).fit(X=tri, sample_weight=sample_weight)
+        ).fit(X=tri_fit, sample_weight=pos_w)
         resid = (
             tri
             - self.model_.triangle_ml_[
@@ -208,7 +247,8 @@ class BarnettZehnwirth(TweedieGLM):
             X_new : New triangle with transformed attributes.
         """
         X_new = X.copy()
-        X_ml = self.model_._prep_X_ml(X.cum_to_incr().log())
+        _, tri_fit, _, _ = _log_incrementals(X)
+        X_ml = self.model_._prep_X_ml(tri_fit)
         y_ml = self.model_.estimator_ml.predict(X_ml)
         triangle_ml, predicted_data = self.model_._get_triangle_ml(X_ml, y_ml)
         backend = "cupy" if X.array_backend == "cupy" else "numpy"
