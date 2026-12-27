@@ -535,8 +535,18 @@ class Triangle(TriangleBase):
             return
         elif isinstance(data, dict):
             data = pd.DataFrame(data)
-        elif not isinstance(data, pd.DataFrame) and hasattr(data, "__dataframe__"):
-            data = self._interchange_dataframe(data)
+        elif (
+            not isinstance(data, pd.DataFrame)
+            and type(data).__module__.split(".")[0] != "dask"
+        ):
+            if hasattr(data, "__dataframe__"):
+                data = self._interchange_dataframe(data)
+            else:
+                raise TypeError(
+                    "data must be a pandas DataFrame, dict, or an object "
+                    "implementing the DataFrame Interchange Protocol "
+                    f"(__dataframe__), got {type(data).__name__}."
+                )
         if valuation is not None and age is not None:
             raise ValueError("Only one of `valuation` or `age` may be specified.")
         index, columns, origin, development, age = self._input_validation(

@@ -1599,6 +1599,13 @@ def test_triangle_from_dataframe_interchange_protocol() -> None:
     None
     """
     polars = pytest.importorskip("polars")
+    from packaging.version import Version
+
+    if Version(polars.__version__) >= Version("2.0"):
+        pytest.skip(
+            "Polars 2 removed the __dataframe__ interchange protocol; "
+            f"installed polars {polars.__version__}"
+        )
 
     df = pd.DataFrame({
         "origin": ["2020-01-01", "2020-01-01", "2021-01-01", "2021-01-01"],
@@ -1625,6 +1632,85 @@ def test_triangle_from_dataframe_interchange_protocol() -> None:
     )
 
     assert tri.equals(expected)
+
+
+def test_triangle_from_object_without_interchange_protocol_raises() -> None:
+    """
+    Triangle() should raise a clear TypeError naming the input type when given
+    a DataFrame-like object without __dataframe__ (e.g. a Polars 2 DataFrame),
+    rather than failing later with a misleading numeric-column error.
+
+    Returns
+    -------
+    None
+    """
+
+    class _FakePolarsDtype:
+        pass
+
+    class _Polars2Stub:
+        def __getitem__(self, cols):
+            return self
+
+        @property
+        def dtypes(self):
+            return [_FakePolarsDtype()]
+
+    with pytest.raises(TypeError, match="_Polars2Stub") as exc_info:
+        cl.Triangle(
+            _Polars2Stub(),
+            origin="origin",
+            valuation="valuation",
+            columns="paid",
+            cumulative=True,
+        )
+    assert "column attribute must be numeric" not in str(exc_info.value)
+
+
+def test_triangle_from_list_raises() -> None:
+    """
+    Triangle() should raise a clear TypeError naming list when given a list.
+
+    Returns
+    -------
+    None
+    """
+    with pytest.raises(TypeError, match="list"):
+        cl.Triangle(
+            [1, 2, 3],
+            origin="origin",
+            valuation="valuation",
+            columns="paid",
+            cumulative=True,
+        )
+
+
+def test_triangle_dask_frame_not_rejected_by_type_check() -> None:
+    """
+    Deprecated dask.dataframe inputs (neither pd.DataFrame nor __dataframe__)
+    must bypass the new TypeError guard so the #842 deprecation path still runs.
+
+    Returns
+    -------
+    None
+    """
+    from unittest.mock import patch
+
+    class _DaskLike:
+        __module__ = "dask.dataframe.core"
+
+    stub = _DaskLike()
+    with patch.object(
+        cl.Triangle, "_input_validation", side_effect=RuntimeError("reached validation")
+    ):
+        with pytest.raises(RuntimeError, match="reached validation"):
+            cl.Triangle(
+                stub,
+                origin="origin",
+                valuation="valuation",
+                columns="paid",
+                cumulative=True,
+            )
 
 
 def test_array_function_unhandled_raises(raa: Triangle) -> None:
