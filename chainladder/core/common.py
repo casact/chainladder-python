@@ -41,14 +41,22 @@ def _get_full_triangle(X, ultimate, is_cumulative=True):
     # Getting the LDFs and expand for all origins
     from chainladder.utils.utility_functions import num_to_nan
 
-    emergence = (X.ldf_.copy() * (ultimate / ultimate)).fillna(1)
+    ldf = X.ldf_.copy()
+    if len(ldf.odims) == 1 and len(ultimate.odims) == 1:
+        ldf.odims = ultimate.odims
+        ldf._set_slicers()
+    emergence = (ldf * (ultimate / ultimate)).fillna(1)
 
     # Setting LDFs for all of the known diagonals as 1
-    emergence = (
-        emergence[emergence.valuation < X.valuation_date] * 0
-        + 1
-        + emergence[emergence.valuation >= X.valuation_date]
+    # valuation is flattened in (development, origin) order.
+    xp = emergence.get_array_module()
+    val_mask = (
+        np
+        .asarray(emergence.valuation < X.valuation_date)
+        .reshape(emergence.shape[3], emergence.shape[2])
+        .T[None, None]
     )
+    emergence.values = xp.where(val_mask, 1.0, emergence.values)
 
     emergence.valuation_date = pd.Timestamp(options.ULT_VAL)
     emergence.values = emergence.values.cumprod(axis=3) - 1

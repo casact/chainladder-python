@@ -534,3 +534,220 @@ def test_total_std_errs_on_bootstrap_samples(raa, clrd):
         [64969.03606442, 101860.40461743],
         rtol=1e-9,
     )
+
+
+def _assert_mack_slice_matches(full_model, pred, idx_slice=None, orig_slice=None):
+    for attr in (
+        "ultimate_",
+        "mack_std_err_",
+        "parameter_risk_",
+        "process_risk_",
+        "full_std_err_",
+    ):
+        expected = getattr(full_model, attr)
+        if idx_slice is not None:
+            expected = expected.iloc[idx_slice]
+        if orig_slice is not None:
+            expected = expected.iloc[:, :, orig_slice, :]
+        actual = getattr(pred, attr)
+        assert actual.shape == expected.shape, attr
+        if idx_slice is not None and len(expected) > 1:
+            assert list(actual.index.set_index(actual.key_labels).index) == list(
+                expected.index.set_index(expected.key_labels).index
+            ), attr
+        np.testing.assert_allclose(
+            actual.set_backend("numpy").values,
+            expected.set_backend("numpy").values,
+            rtol=1e-12,
+            atol=1e-12,
+            equal_nan=True,
+            err_msg=attr,
+        )
+
+
+def test_mack_predict_origin_slice(raa):
+    """MackChainladder.predict works on origin slices and matches the full fit (#1762)."""
+    model = cl.MackChainladder().fit(raa)
+    w_before = model.X_.w_.copy()
+    mse_before = model.mack_std_err_.set_backend("numpy").values.copy()
+
+    recent = raa[raa.origin >= "1985"]
+    pred = model.predict(recent)
+    _assert_mack_slice_matches(model, pred, orig_slice=slice(4, None))
+    assert pred.total_mack_std_err_.shape == (1, 1)
+    assert np.isfinite(pred.total_mack_std_err_.values).all()
+
+    single = raa[raa.origin == "1981"]
+    _assert_mack_slice_matches(model, model.predict(single), orig_slice=slice(0, 1))
+
+    for idx, year in ((4, "1985"), (8, "1989"), (9, "1990")):
+        single_y = raa[raa.origin == year]
+        pred_y = model.predict(single_y)
+        _assert_mack_slice_matches(model, pred_y, orig_slice=slice(idx, idx + 1))
+        np.testing.assert_allclose(
+            pred_y.full_triangle_.set_backend("numpy").values,
+            model.full_triangle_
+            .iloc[:, :, idx : idx + 1, :]
+            .set_backend("numpy")
+            .values,
+            rtol=1e-12,
+            atol=1e-12,
+            equal_nan=True,
+        )
+
+    pred_89 = model.predict(raa[raa.origin >= "1989"])
+    _assert_mack_slice_matches(model, pred_89, orig_slice=slice(8, None))
+    np.testing.assert_allclose(
+        pred_89.full_triangle_.set_backend("numpy").values,
+        model.full_triangle_.iloc[:, :, 8:, :].set_backend("numpy").values,
+        rtol=1e-12,
+        atol=1e-12,
+        equal_nan=True,
+    )
+
+    # Non-default weights (n_periods + drop) must align by origin as well.
+    raa_drop = cl.Development(n_periods=6, drop=("1986", 12)).fit_transform(raa)
+    drop_model = cl.MackChainladder().fit(raa_drop)
+    _assert_mack_slice_matches(
+        drop_model, drop_model.predict(recent), orig_slice=slice(4, None)
+    )
+    _assert_mack_slice_matches(
+        drop_model,
+        drop_model.predict(raa_drop[raa_drop.origin >= "1985"]),
+        orig_slice=slice(4, None),
+    )
+
+    np.testing.assert_array_equal(model.X_.w_, w_before)
+    np.testing.assert_array_equal(
+        model.mack_std_err_.set_backend("numpy").values, mse_before
+    )
+
+
+def test_mack_predict_index_and_combined_slice(clrd):
+    """MackChainladder.predict works on index and combined slices (#1762)."""
+    tri = clrd.groupby("LOB").sum()["CumPaidLoss"]
+    model = cl.MackChainladder().fit(tri)
+    w_before = model.X_.w_.copy()
+    mse_before = model.mack_std_err_.set_backend("numpy").values.copy()
+
+    sub = tri.iloc[:3]
+    pred_sub = model.predict(sub)
+    _assert_mack_slice_matches(model, pred_sub, idx_slice=[0, 1, 2])
+    np.testing.assert_allclose(
+        pred_sub.total_mack_std_err_.values,
+        model.total_mack_std_err_.iloc[:3].values,
+        rtol=1e-12,
+    )
+
+    single = tri.iloc[2]
+    pred_single = model.predict(single)
+    _assert_mack_slice_matches(model, pred_single, idx_slice=[2])
+    np.testing.assert_allclose(
+        pred_single.total_mack_std_err_.values,
+        model.total_mack_std_err_.iloc[[2]].values,
+        rtol=1e-12,
+    )
+
+    reordered = tri.iloc[[4, 0, 2]]
+    pred_reord = model.predict(reordered)
+    _assert_mack_slice_matches(model, pred_reord, idx_slice=[0, 2, 4])
+    np.testing.assert_allclose(
+        pred_reord.total_mack_std_err_.values,
+        model.total_mack_std_err_.iloc[[0, 2, 4]].values,
+        rtol=1e-12,
+    )
+
+    combined = tri.iloc[:3][tri.origin >= "1995"]
+    _assert_mack_slice_matches(
+        model, model.predict(combined), idx_slice=[0, 1, 2], orig_slice=slice(7, None)
+    )
+
+    np.testing.assert_array_equal(model.X_.w_, w_before)
+    np.testing.assert_array_equal(
+        model.mack_std_err_.set_backend("numpy").values, mse_before
+    )
+
+
+def test_mack_predict_aggregate_broadcast(clrd):
+    """A single-row (All) fit broadcasts cleanly when predicting multiple rows."""
+    tri = clrd.groupby("LOB").sum()["CumPaidLoss"]
+    model = cl.MackChainladder().fit(tri.sum())
+    pred = model.predict(tri.iloc[:3])
+    assert pred.ultimate_.shape == (3, 1, 10, 1)
+    assert pred.mack_std_err_.shape == (3, 1, 10, 11)
+    assert np.isfinite(pred.total_mack_std_err_.values).all()
+
+
+def test_mack_predict_column_reorder_and_single_col(clrd):
+    """Multi-column reorders and single-column slices align ldf_/sigma_/std_err_/w_."""
+    tri = clrd.groupby("LOB").sum()[["CumPaidLoss", "IncurLoss"]]
+    model = cl.MackChainladder().fit(tri)
+
+    reordered = model.predict(tri[["IncurLoss", "CumPaidLoss"]])
+    for col in ("IncurLoss", "CumPaidLoss"):
+        for attr in (
+            "ultimate_",
+            "mack_std_err_",
+            "parameter_risk_",
+            "process_risk_",
+            "full_std_err_",
+        ):
+            np.testing.assert_allclose(
+                getattr(reordered, attr)[col].set_backend("numpy").values,
+                getattr(model, attr)[col].set_backend("numpy").values,
+                rtol=1e-12,
+                atol=1e-12,
+                equal_nan=True,
+            )
+    np.testing.assert_allclose(
+        reordered.total_mack_std_err_[["IncurLoss", "CumPaidLoss"]].values,
+        model.total_mack_std_err_[["IncurLoss", "CumPaidLoss"]].values,
+        rtol=1e-12,
+    )
+
+    single = model.predict(tri["IncurLoss"])
+    for attr in (
+        "ultimate_",
+        "mack_std_err_",
+        "parameter_risk_",
+        "process_risk_",
+        "full_std_err_",
+    ):
+        np.testing.assert_allclose(
+            getattr(single, attr).set_backend("numpy").values,
+            getattr(model, attr)["IncurLoss"].set_backend("numpy").values,
+            rtol=1e-12,
+            atol=1e-12,
+            equal_nan=True,
+        )
+    np.testing.assert_allclose(
+        single.total_mack_std_err_.values,
+        model.total_mack_std_err_[["IncurLoss"]].values,
+        rtol=1e-12,
+    )
+
+
+def test_mack_predict_coarser_to_finer_index(clrd):
+    """A coarser-index (LOB) fit predicts finer-index (GRNAME, LOB) triangles cleanly."""
+    lob = clrd.groupby("LOB").sum()["CumPaidLoss"]
+    model = cl.MackChainladder().fit(lob)
+    finer = clrd["CumPaidLoss"].iloc[:10]
+    pred = model.predict(finer)
+    assert pred.ultimate_.shape == (10, 1, 10, 1)
+    assert pred.mack_std_err_.shape == (10, 1, 10, 11)
+    for i in range(len(finer)):
+        row_pred = model.predict(finer.iloc[i])
+        for attr in (
+            "ultimate_",
+            "mack_std_err_",
+            "parameter_risk_",
+            "process_risk_",
+            "full_std_err_",
+        ):
+            np.testing.assert_allclose(
+                getattr(pred, attr).iloc[i].set_backend("numpy").values,
+                getattr(row_pred, attr).set_backend("numpy").values,
+                rtol=1e-12,
+                atol=1e-12,
+                equal_nan=True,
+            )

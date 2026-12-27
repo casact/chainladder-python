@@ -2,6 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 import numpy as np
+import pandas as pd
 from chainladder.methods import Chainladder
 
 
@@ -193,8 +194,9 @@ class MackChainladder(Chainladder):
         Parameters
         ----------
         X: Triangle
-            Loss data to which the fitted model will be applied. Must share
-            the same shape as the Triangle used in :meth:`fit`.
+            Loss data to which the fitted model will be applied. May have the
+            same shape as the Triangle used in :meth:`fit`, or be an index or
+            origin subset of it.
         sample_weight: Triangle
             Optional exposure used in CDF alignment.
 
@@ -237,10 +239,19 @@ class MackChainladder(Chainladder):
             (Total,)  1475.539173
         """
         X_new = super().predict(X, sample_weight)
-        X_new.sigma_ = getattr(X_new, "sigma_", self.X_.sigma_)
-        X_new.std_err_ = getattr(X_new, "std_err_", self.X_.std_err_)
-        X_new.average_ = getattr(X_new, "average_", self.X_.average_)
-        X_new.w_ = getattr(X_new, "w_", self.X_.w_)
+        X_new = self._align_index_to_ldf(X_new)
+        X_new.ldf_ = self._align_cols(X_new, X_new.ldf_)
+        X_new.ultimate_ = self._align_cols(X_new, X_new.ultimate_)
+        if getattr(X_new, "process_variance_", None) is not None:
+            X_new.process_variance_ = self._align_cols(X_new, X_new.process_variance_)
+        if "_simulated_full_triangle" in X_new.__dict__:
+            X_new._simulated_full_triangle = self._align_cols(
+                X_new, X_new.__dict__["_simulated_full_triangle"]
+            )
+        X_new.sigma_ = self._align_mack_attr(X_new, self.X_.sigma_)
+        X_new.std_err_ = self._align_mack_attr(X_new, self.X_.std_err_)
+        X_new.average_ = self.X_.average_
+        X_new.w_ = self._align_weights(X_new)
         # The Mack recursion multiplies cumulative amounts, so the risk
         # estimates use a cumulative copy of X_new.
         X_cum = X_new.incr_to_cum()
@@ -255,6 +266,157 @@ class MackChainladder(Chainladder):
         X_new.total_mack_std_err_ = self._get_total_mack_std_err_(X_new)
         X_new.mack_std_err_ = (X_new.parameter_risk_**2 + X_new.process_risk_**2).sqrt()
         return X_new
+
+    @staticmethod
+    def _shared_indexer(src, dst):
+        """
+        Return integer positions in ``src`` matching ``dst`` on shared index
+        keys, or ``None`` when there are no shared keys or ``src`` is not
+        unique.
+        """
+        shared = [k for k in dst.key_labels if k in src.key_labels]
+        if not shared:
+            return None
+        src_idx = src.index.set_index(shared).index
+        if not src_idx.is_unique:
+            return None
+        return src_idx.get_indexer(dst.index.set_index(shared).index)
+
+    def _align_index_to_ldf(self, X_new):
+        """
+        Match ``X_new``'s row order to ``X_new.ldf_`` (and ``ultimate_``).
+
+        ``MethodBase.intersection`` preserves each operand's own order, while
+        ``ultimate_`` and ``full_triangle_`` follow ``ldf_``'s order.
+        """
+        ldf = X_new.ldf_
+        if len(ldf) > 1 and len(X_new) == len(ldf):
+            pos = self._shared_indexer(X_new, ldf)
+            if (
+                pos is not None
+                and (pos >= 0).all()
+                and not np.array_equal(pos, np.arange(len(pos)))
+            ):
+                ult = X_new.ultimate_
+                proc_var = getattr(X_new, "process_variance_", None)
+                sim_full = X_new.__dict__.get("_simulated_full_triangle")
+                X_new = X_new.iloc[pos]
+                X_new.ldf_ = ldf
+                X_new.ultimate_ = ult
+                X_new.process_variance_ = proc_var
+                if sim_full is not None:
+                    sim_pos = self._shared_indexer(sim_full, ldf)
+                    if (
+                        sim_pos is not None
+                        and (sim_pos >= 0).all()
+                        and not np.array_equal(sim_pos, np.arange(len(sim_pos)))
+                    ):
+                        sim_full = sim_full.iloc[sim_pos]
+                    X_new._simulated_full_triangle = sim_full
+        return X_new
+
+    @staticmethod
+    def _align_cols(X_new, attr):
+        """Align or narrow ``attr``'s columns to ``X_new.columns``."""
+        if len(attr.columns) > 1:
+            target_cols = list(X_new.columns)
+            if list(attr.columns) != target_cols:
+                return attr[target_cols]
+        return attr
+
+    def _align_mack_attr(self, X_new, attr):
+        """Align a fitted pattern Triangle (``sigma_``, ``std_err_``) to ``X_new``."""
+        if len(attr) > 1:
+            pos = self._shared_indexer(attr, X_new)
+            if (
+                pos is not None
+                and (pos >= 0).all()
+                and not (
+                    len(pos) == len(attr) and np.array_equal(pos, np.arange(len(attr)))
+                )
+            ):
+                attr = attr.iloc[pos]
+        return self._align_cols(X_new, attr)
+
+    def _align_weights(self, X_new):
+        """Align fitted link-ratio weights ``self.X_.w_`` to ``X_new``."""
+        w = self.X_.w_
+        lxp = self.X_.ldf_.get_array_module()
+        n_idx, n_col, n_orig = X_new.shape[:3]
+        n_dev = w.shape[3]
+
+        if w.shape[0] == 1:
+            idx_pos = np.zeros(n_idx, dtype=int)
+        elif w.shape[0] == len(self.X_):
+            pos = self._shared_indexer(self.X_, X_new)
+            if pos is None:
+                raise ValueError(
+                    "Cannot align fitted Mack weights to X along index axis."
+                )
+            idx_pos = pos
+        else:
+            raise ValueError(
+                "Fitted Mack weights shape does not match self.X_ along index axis."
+            )
+
+        if w.shape[1] == 1:
+            col_pos = np.zeros(n_col, dtype=int)
+        elif w.shape[1] == len(self.X_.columns):
+            fit_cols = pd.Index(self.X_.columns)
+            if not fit_cols.is_unique:
+                raise ValueError(
+                    "Cannot align fitted Mack weights to X along columns axis."
+                )
+            col_pos = fit_cols.get_indexer(pd.Index(X_new.columns))
+        else:
+            raise ValueError(
+                "Fitted Mack weights shape does not match self.X_ along columns axis."
+            )
+
+        if w.shape[2] == 1:
+            orig_pos = np.zeros(n_orig, dtype=int)
+        elif w.shape[2] == len(self.X_.odims):
+            fit_odims = pd.Index(self.X_.odims)
+            if not fit_odims.is_unique:
+                raise ValueError(
+                    "Cannot align fitted Mack weights to X along origin axis."
+                )
+            orig_pos = fit_odims.get_indexer(pd.Index(X_new.odims))
+        else:
+            raise ValueError(
+                "Fitted Mack weights shape does not match self.X_ along origin axis."
+            )
+
+        if (idx_pos >= 0).all() and (col_pos >= 0).all() and (orig_pos >= 0).all():
+            return lxp.array(
+                w[
+                    idx_pos[:, None, None],
+                    col_pos[None, :, None],
+                    orig_pos[None, None, :],
+                ],
+                copy=True,
+            )
+
+        out = lxp.ones((n_idx, n_col, n_orig, n_dev))
+        valid_i = idx_pos >= 0
+        valid_c = col_pos >= 0
+        valid_o = orig_pos >= 0
+        if valid_i.any() and valid_c.any() and valid_o.any():
+            i_dst = np.flatnonzero(valid_i)
+            c_dst = np.flatnonzero(valid_c)
+            o_dst = np.flatnonzero(valid_o)
+            out[
+                i_dst[:, None, None],
+                c_dst[None, :, None],
+                o_dst[None, None, :],
+            ] = lxp.asarray(
+                w[
+                    idx_pos[valid_i][:, None, None],
+                    col_pos[valid_c][None, :, None],
+                    orig_pos[valid_o][None, None, :],
+                ]
+            )
+        return out
 
     @property
     def full_std_err_(self):
@@ -365,9 +527,11 @@ class MackChainladder(Chainladder):
         if est == "total_parameter_risk_":
             nans = None
             risk_arr = risk_arr[..., 0:1, :]
-            future_std_err = (
-                X._full_triangle_ - X[X.valuation < X.valuation_date]
-            ).iloc[:, :, :, : X.shape[3]] * X.std_err_.values
+            if (X.valuation < X.valuation_date).any():
+                future = X._full_triangle_ - X[X.valuation < X.valuation_date]
+            else:
+                future = X._full_triangle_
+            future_std_err = future.iloc[:, :, :, : X.shape[3]] * X.std_err_.values
             # sum applies auto_sparse, so backend needs to be forced
             t1_t = xp.nan_to_num(
                 future_std_err.sum("origin").set_backend(backend).values
@@ -385,8 +549,15 @@ class MackChainladder(Chainladder):
             else:
                 t1_t = xp.nan_to_num(full_tri) * self._get_full_std_err_(X).values
         extend = X.ldf_.shape[-1] - X.shape[-1] + 1
-        ldf = X.ldf_.values[..., : len(X.ddims) - 1]
-        tail = X.cdf_.values[..., -extend : -extend + 1]
+        ldf_vals = X.ldf_.values
+        cdf_vals = X.cdf_.values
+        if len(X.ldf_) > 1 and len(X.ldf_) != len(X):
+            pos = self._shared_indexer(X.ldf_, X)
+            if pos is not None and (pos >= 0).all():
+                ldf_vals = ldf_vals[pos]
+                cdf_vals = cdf_vals[pos]
+        ldf = ldf_vals[..., : len(X.ddims) - 1]
+        tail = cdf_vals[..., -extend : -extend + 1]
         ldf = xp.array(X.ldf_.get_array_module().concatenate((ldf, tail), -1))
         # Recursive Mack Formula
         for i in range(t1_t.shape[-1]):
