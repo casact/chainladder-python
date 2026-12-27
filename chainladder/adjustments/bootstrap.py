@@ -369,7 +369,12 @@ class BootstrapODPSample(DevelopmentBase, RandomStateMixin):
         )
         hat = xp.diagonal(
             xp.sqrt(
-                xp.divide(1, abs(1 - hat), out=xp.zeros_like(hat), where=(1 - hat) != 0)
+                xp.divide(
+                    1,
+                    abs(1 - hat),
+                    out=xp.zeros_like(hat),
+                    where=~xp.isclose(hat, 1, rtol=0, atol=1e-12),
+                )
             )
         )
         total_length = X.nan_triangle.shape[0]
