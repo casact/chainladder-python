@@ -5,7 +5,7 @@ from sklearn.model_selection import ParameterGrid
 from sklearn.base import BaseEstimator
 from sklearn.pipeline import Pipeline as PipelineSL
 from sklearn.base import clone
-from chainladder.core.io import EstimatorIO
+from chainladder.core.io import EstimatorIO, _encode_json_value
 from joblib import Parallel, delayed
 import numpy as np
 import pandas as pd
@@ -820,7 +820,7 @@ class Pipeline(PipelineSL, EstimatorIO):
         return json.dumps([
             {
                 "name": item[0],
-                "params": item[1].get_params(),
+                "params": _encode_json_value(item[1].get_params()),
                 "__class__": item[1].__class__.__name__,
             }
             for item in self.steps

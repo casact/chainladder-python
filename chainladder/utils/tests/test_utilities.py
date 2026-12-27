@@ -89,6 +89,74 @@ def test_pipeline_json_io():
     }
 
 
+def test_tailcurve_json_roundtrip(raa):
+    """Tuple params on TailCurve survive a to_json/read_json round trip (#1734)."""
+    for est in (
+        cl.TailCurve(),
+        cl.TailCurve(fit_period=(24, 96), reg_threshold=(1.01, 2.0)),
+    ):
+        restored = cl.read_json(est.to_json())
+        assert isinstance(restored.fit_period, tuple)
+        assert isinstance(restored.reg_threshold, tuple)
+        assert restored.get_params() == est.get_params()
+        expected = est.fit(raa)
+        actual = restored.fit(raa)
+        pd.testing.assert_frame_equal(actual.tail_, expected.tail_)
+
+
+def test_pipeline_tailcurve_json_roundtrip(raa):
+    """Pipeline containing TailCurve fits identically after JSON round trip (#1734)."""
+    pipe = cl.Pipeline(
+        steps=[
+            ("dev", cl.Development()),
+            ("tail", cl.TailCurve()),
+            ("model", cl.Chainladder()),
+        ]
+    )
+    restored = cl.read_json(pipe.to_json())
+    assert isinstance(restored.named_steps["tail"].fit_period, tuple)
+    assert isinstance(restored.named_steps["tail"].reg_threshold, tuple)
+    expected = pipe.fit(raa)
+    actual = restored.fit(raa)
+    assert np.allclose(
+        actual.named_steps["model"].ibnr_.values,
+        expected.named_steps["model"].ibnr_.values,
+        equal_nan=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "drop",
+    [("1982", 12), [("1982", 12), ("1983", 24)]],
+)
+def test_development_drop_tuple_json_roundtrip(raa, drop):
+    """Tuple and list-of-tuple Development(drop=...) survive JSON round trip (#1734)."""
+    dev = cl.Development(drop=drop)
+    restored = cl.read_json(dev.to_json())
+    assert restored.drop == drop
+    assert type(restored.drop) is type(drop)
+    if isinstance(drop, list):
+        assert all(isinstance(item, tuple) for item in restored.drop)
+    expected = dev.fit(raa)
+    actual = restored.fit(raa)
+    assert np.allclose(actual.ldf_.values, expected.ldf_.values, equal_nan=True)
+
+
+def test_json_value_nested_tuple_roundtrip():
+    """Nested tuples inside lists and dicts round-trip with types preserved (#1734)."""
+    import json
+
+    from chainladder.core.io import _decode_json_value, _encode_json_value
+
+    value = {"pair": (1, (2, 3)), "items": [("a", 1), ["b", 2]], "plain": "ok"}
+    encoded = json.dumps(_encode_json_value(value))
+    assert _decode_json_value(json.loads(encoded)) == value
+    assert isinstance(_decode_json_value(json.loads(encoded))["pair"], tuple)
+    assert isinstance(_decode_json_value(json.loads(encoded))["pair"][1], tuple)
+    assert isinstance(_decode_json_value(json.loads(encoded))["items"][0], tuple)
+    assert isinstance(_decode_json_value(json.loads(encoded))["items"][1], list)
+
+
 def test_json_subtri(raa):
     a = cl.read_json(cl.Chainladder().fit_predict(raa).to_json()).full_triangle_
     b = cl.Chainladder().fit_predict(raa).full_triangle_

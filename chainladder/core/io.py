@@ -13,6 +13,32 @@ import pandas as pd
 from sklearn.base import BaseEstimator
 
 
+def _encode_json_value(value):
+    """Recursively tag tuples so ``read_json`` can restore them instead of lists."""
+    if isinstance(value, tuple):
+        return {"__tuple__": [_encode_json_value(v) for v in value]}
+    if isinstance(value, list):
+        return [_encode_json_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _encode_json_value(v) for k, v in value.items()}
+    return value
+
+
+def _decode_json_value(value):
+    """Recursively restore tuples tagged by ``_encode_json_value``."""
+    if isinstance(value, dict):
+        if (
+            len(value) == 1
+            and "__tuple__" in value
+            and isinstance(value["__tuple__"], list)
+        ):
+            return tuple(_decode_json_value(v) for v in value["__tuple__"])
+        return {k: _decode_json_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode_json_value(v) for v in value]
+    return value
+
+
 class TriangleIO:
     def to_pickle(self, path, protocol=None):
         """
@@ -190,7 +216,7 @@ class EstimatorIO:
         """
         params = self.get_params(deep=False)
         params = {
-            k: v.to_json() if isinstance(v, BaseEstimator) else v
+            k: v.to_json() if isinstance(v, BaseEstimator) else _encode_json_value(v)
             for k, v in params.items()
         }
         return json.dumps({"params": params, "__class__": self.__class__.__name__})

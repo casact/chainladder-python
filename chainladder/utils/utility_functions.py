@@ -451,7 +451,9 @@ def _estimator_from_json(class_name, params):
     check the parameter values it can check without a triangle.
     """
     import chainladder as cl
+    from chainladder.core.io import _decode_json_value
 
+    params = _decode_json_value(params)
     estimator = cl.__dict__[class_name]().set_params(**params)
     # Only estimators with parameter checks define the hook.
     if hasattr(estimator, "_check_param_values"):
