@@ -53,6 +53,75 @@ def test_hat_adjustment_is_zero_at_corners(genins):
         )
 
 
+@pytest.mark.parametrize(
+    "sample_name,scales", [("genins", (10, 1000)), ("raa", (1000,))]
+)
+def test_bootstrap_is_scale_invariant(sample_name, scales):
+    """
+    Check that rescaling a triangle keeps the corner hat adjustment factors at
+    0 and leaves the resampled triangles and Chainladder IBNR invariant up to
+    scale (#1695).
+
+    Floating-point round-off in ``1 - H_ii`` at the corner cells used to bypass
+    the exact ``(1 - hat) != 0`` guard, turning 0 into ~1e8 and changing the
+    draws.
+    """
+    tri = cl.load_sample(sample_name)
+    base = cl.BootstrapODPSample(n_sims=100, random_state=42).fit(tri)
+    assert base.hat_[0, -1] == 0
+    assert base.hat_[-1, 0] == 0
+    base_ibnr = (
+        cl.Chainladder().fit(base.resampled_triangles_).ibnr_.sum("origin").values
+    )
+    for scale in scales:
+        scaled = cl.BootstrapODPSample(n_sims=100, random_state=42).fit(tri * scale)
+        assert scaled.hat_[0, -1] == 0
+        assert scaled.hat_[-1, 0] == 0
+        np.testing.assert_allclose(
+            scaled.resampled_triangles_.values / scale,
+            base.resampled_triangles_.values,
+            rtol=1e-12,
+            atol=1e-12,
+            equal_nan=True,
+        )
+        scaled_ibnr = (
+            cl.Chainladder().fit(scaled.resampled_triangles_).ibnr_.sum("origin").values
+            / scale
+        )
+        np.testing.assert_allclose(scaled_ibnr, base_ibnr, rtol=1e-12, atol=1e-12)
+
+
+def test_bootstrap_sparse_backend_is_scale_invariant(genins):
+    """Check that rescaling a sparse-backed triangle is also invariant (#1695)."""
+    tri = genins.set_backend("sparse")
+    base = cl.BootstrapODPSample(n_sims=100, random_state=42).fit(tri)
+    scaled = cl.BootstrapODPSample(n_sims=100, random_state=42).fit(tri * 1000)
+    assert scaled.hat_[0, -1] == 0
+    assert scaled.hat_[-1, 0] == 0
+    np.testing.assert_allclose(
+        _dense(scaled.resampled_triangles_.values) / 1000,
+        _dense(base.resampled_triangles_.values),
+        rtol=1e-12,
+        atol=1e-12,
+        equal_nan=True,
+    )
+
+
+def test_bootstrap_high_leverage_non_corner_not_zeroed(raa):
+    """
+    A valid non-corner cell with leverage close to 1 (but well above float64
+    round-off) must keep its finite adjustment factor instead of being zeroed
+    by a loose ``isclose`` tolerance (#1695).
+    """
+    tri = raa.set_backend("numpy")
+    tri.values[0, 0, 0, :] *= 1e5
+    tri = tri.set_backend(raa.array_backend)
+    boot = cl.BootstrapODPSample(n_sims=10, random_state=42).fit(tri)
+    assert boot.hat_[0, -1] == 0
+    assert boot.hat_[-1, 0] == 0
+    assert boot.hat_[0, -2] > 100
+
+
 def _bootstrap_run(tri, random_state):
     """Return the resampled values and the Chainladder ultimates for one run."""
     sims = cl.BootstrapODPSample(n_sims=20, random_state=random_state).fit_transform(
