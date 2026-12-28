@@ -452,6 +452,12 @@ def _estimator_from_json(class_name, params):
     """
     import chainladder as cl
 
+    if class_name == "VotingChainladder":
+        estimators = [
+            (name, value if value == "drop" else read_json(value))
+            for name, value in params["estimators"]
+        ]
+        return cl.VotingChainladder(**{**params, "estimators": estimators})
     estimator = cl.__dict__[class_name]().set_params(**params)
     # Only estimators with parameter checks define the hook.
     if hasattr(estimator, "_check_param_values"):
