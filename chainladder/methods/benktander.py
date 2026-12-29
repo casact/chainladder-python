@@ -3,7 +3,7 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 from chainladder.development.incremental import IncrementalAdditive
 from chainladder.methods import MethodBase
-from chainladder.utils.utility_functions import RandomStateMixin
+from chainladder.utils.utility_functions import RandomStateMixin, concat
 import numpy as np
 import pandas as pd
 
@@ -97,6 +97,12 @@ class Benktander(MethodBase, RandomStateMixin):
     ExpectedLoss : Uses only an apriori expected ultimate.
     BornhuetterFerguson : Blends development with an apriori ultimate.
     CapeCod : Estimates apriori loss ratios from exposure.
+
+    References
+    ----------
+    Mack, T. (2008). The Prediction Error of Bornhuetter/Ferguson. ASTIN
+    Bulletin 38(1), 87-103, with the Correction Note in ASTIN Bulletin 38(2),
+    669. https://doi.org/10.2143/AST.38.1.2030404
 
     Examples
     --------
@@ -409,6 +415,13 @@ class Benktander(MethodBase, RandomStateMixin):
         y = np.concatenate((np.diff(z, prepend=0.0, axis=-1), 1 - z[..., -1:]), axis=-1)
         ia = self._fit_incremental_additive(X)
         sigma2, var_y = ia._mack_variance(y, self.tail_cv)
+        # Each origin's latest age comes from the valuation date, the same age
+        # the reserve uses, so an origin with no losses reported yet still sits
+        # at its own age.
+        in_triangle = ~np.isnan(np.asarray(X.nan_triangle, dtype=float))
+        latest = np.where(
+            in_triangle.any(-1), n_dev - 1 - np.argmax(in_triangle[:, ::-1], -1), -1
+        )
         shape = cum.shape[:2]
         proc = np.full(shape + (cum.shape[2],), np.nan)
         est = np.full_like(proc, np.nan)
@@ -416,11 +429,7 @@ class Benktander(MethodBase, RandomStateMixin):
         tot_est = np.full(shape, np.nan)
         for a in range(shape[0]):
             for b in range(shape[1]):
-                observed = ~np.isnan(cum[a, b])
-                latest = np.where(
-                    observed.any(-1), n_dev - 1 - np.argmax(observed[:, ::-1], -1), -1
-                )
-                out = _mack_bf_msep(
+                out = self._mack_bf_msep(
                     prior[a, b],
                     latest,
                     y[a, b],
@@ -443,12 +452,11 @@ class Benktander(MethodBase, RandomStateMixin):
         self.total_mack_std_err_ = pd.DataFrame(
             np.sqrt(tot_proc + tot_est), index=ult.index, columns=ult.columns
         )
-        s2_tri = self.X_.set_backend("numpy").iloc[:, :, 0:1, :].copy()
-        s2_tri.values = np.zeros(s2_tri.shape[:3] + (n_dev + 1,))
-        s2_tri.values = sigma2[:, :, None, :]
-        s2_tri.ddims = np.append(self.X_.ddims, 9999)
-        s2_tri._set_slicers()
-        self.bf_sigma2_ = s2_tri
+        ages = self.X_.set_backend("numpy").iloc[:, :, 0:1, :].copy()
+        ages.values = sigma2[:, :, None, :n_dev]
+        tail = ages.iloc[:, :, :, -1:].copy()
+        tail.values = sigma2[:, :, None, n_dev:]
+        self.bf_sigma2_ = concat((ages, tail.rename("development", [9999])), axis=3)
 
     def _fit_incremental_additive(self, X):
         """
@@ -469,48 +477,82 @@ class Benktander(MethodBase, RandomStateMixin):
         obj.values = values[..., None]
         return obj.set_backend(template.array_backend)
 
+    @staticmethod
+    def _mack_bf_msep(
+        prior: np.ndarray,
+        latest: np.ndarray,
+        y: np.ndarray,
+        s2: np.ndarray,
+        var_y: np.ndarray,
+        apriori_cv: float,
+        corr_prior: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, float, float]:
+        """
+        Mack (2008) process and estimation error of the BF reserve.
 
-def _mack_bf_msep(prior, latest, y, s2, var_y, apriori_cv, corr_prior=None):
-    """
-    Mack (2008) process and estimation error of the BF reserve.
+        Equation (7) bounds the variance of the cumulative pattern. The total
+        estimation error adds the covariances of Section 5, with the Dirichlet
+        correlation of the pattern and the square root from the Correction
+        Note.
 
-    ``latest`` gives each origin's latest development index, or -1 for an
-    origin with no data. Equation (7) bounds the variance of the cumulative
-    pattern. The total estimation error adds the covariances of Section 5,
-    with the correlation of the apriori ultimates from ``corr_prior`` (default
-    ``1 / (1 + |i - j|)``) and the Dirichlet correlation of the pattern with
-    the square root from the Correction Note. Returns per-origin process and
-    estimation variances and their totals.
-    """
-    z = np.cumsum(y)
-    cum_fwd = np.cumsum(var_y)
-    cum_bwd = np.cumsum(var_y[::-1])[::-1] - var_y
-    var_z = np.minimum(cum_fwd, cum_bwd)
-    has = latest >= 0
-    idx = np.where(has, latest, 0)
-    z_now = np.where(has, z[idx], 0.0)
-    vz_now = np.where(has, var_z[idx], 0.0)
-    future_s2 = np.array([s2[i + 1 :].sum() for i in latest])
-    se_prior = apriori_cv * prior
-    proc = prior * future_s2
-    est = (prior**2 + se_prior**2) * vz_now + se_prior**2 * (1 - z_now) ** 2
-    n = len(prior)
-    pos = np.arange(n)
-    if corr_prior is None:
-        corr_prior = 1 / (1 + np.abs(pos[:, None] - pos[None, :]))
-    hi = np.maximum(z_now[:, None], z_now[None, :])
-    lo = np.minimum(z_now[:, None], z_now[None, :])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        corr_z = np.sqrt(lo * (1 - hi) / (hi * (1 - lo)))
-    corr_z = np.nan_to_num(corr_z)
-    cov = corr_prior * np.outer(se_prior * (1 - z_now), se_prior * (1 - z_now))
-    cov = cov + corr_z * np.outer(np.sqrt(vz_now) * prior, np.sqrt(vz_now) * prior)
-    used = np.isfinite(prior) & (prior != 0)
-    if not used.any() or not (
-        np.isfinite(proc[used]).all() and np.isfinite(est[used]).all()
-    ):
-        return proc, est, np.nan, np.nan
-    cov = np.where(np.outer(used, used), cov, 0.0)
-    total_est = est[used].sum() + cov.sum() - np.trace(cov)
-    total_proc = proc[used].sum()
-    return proc, est, total_proc, total_est
+        Parameters
+        ----------
+        prior: np.ndarray
+            Apriori ultimate ``U`` of each origin, shape ``(n_origin,)``.
+        latest: np.ndarray
+            Latest development index of each origin, shape ``(n_origin,)``, or
+            -1 for an origin before its first age.
+        y: np.ndarray
+            Pattern increments by development age with the tail share last,
+            shape ``(n_dev + 1,)``.
+        s2: np.ndarray
+            Variance parameters ``s2`` by development age with the tail last,
+            shape ``(n_dev + 1,)``.
+        var_y: np.ndarray
+            Variance of each pattern increment, shape ``(n_dev + 1,)``.
+        apriori_cv: float
+            Coefficient of variation of the apriori ultimates.
+        corr_prior: np.ndarray or None, optional (default=None)
+            Correlation between the apriori ultimates of each pair of origins,
+            shape ``(n_origin, n_origin)``. None uses ``1 / (1 + |i - j|)``.
+
+        Returns
+        -------
+        tuple[np.ndarray, np.ndarray, float, float]
+            Process variance and estimation variance by origin, then the
+            process variance and estimation variance of the total reserve. The
+            totals are NaN when an origin with a nonzero apriori has no finite
+            variance.
+        """
+        z = np.cumsum(y)
+        cum_fwd = np.cumsum(var_y)
+        cum_bwd = np.cumsum(var_y[::-1])[::-1] - var_y
+        var_z = np.minimum(cum_fwd, cum_bwd)
+        has = latest >= 0
+        idx = np.where(has, latest, 0)
+        z_now = np.where(has, z[idx], 0.0)
+        vz_now = np.where(has, var_z[idx], 0.0)
+        future_s2 = np.array([s2[i + 1 :].sum() for i in latest])
+        se_prior = apriori_cv * prior
+        proc = prior * future_s2
+        est = (prior**2 + se_prior**2) * vz_now + se_prior**2 * (1 - z_now) ** 2
+        n = len(prior)
+        pos = np.arange(n)
+        if corr_prior is None:
+            corr_prior = 1 / (1 + np.abs(pos[:, None] - pos[None, :]))
+        hi = np.maximum(z_now[:, None], z_now[None, :])
+        lo = np.minimum(z_now[:, None], z_now[None, :])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            corr_z = np.sqrt(lo * (1 - hi) / (hi * (1 - lo)))
+        corr_z = np.nan_to_num(corr_z)
+        cov = corr_prior * np.outer(se_prior * (1 - z_now), se_prior * (1 - z_now))
+        cov = cov + corr_z * np.outer(np.sqrt(vz_now) * prior, np.sqrt(vz_now) * prior)
+        used = np.isfinite(prior) & (prior != 0)
+        if not used.any() or not (
+            np.isfinite(proc[used]).all() and np.isfinite(est[used]).all()
+        ):
+            return proc, est, np.nan, np.nan
+        cov = np.where(np.outer(used, used), cov, 0.0)
+        total_est = est[used].sum() + cov.sum() - np.trace(cov)
+        total_proc = proc[used].sum()
+        return proc, est, total_proc, total_est

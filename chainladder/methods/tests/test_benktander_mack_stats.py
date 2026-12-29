@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 import chainladder as cl
-from chainladder.methods.benktander import _mack_bf_msep
+
 
 PAID = [
     [234, 4643, 6249, 3530, 6539, 2737, 2546, 1815, 335, 110, 18, 26, -1],
@@ -169,7 +169,7 @@ def test_formulas_reproduce_table_2_from_the_table_1_selections():
     weight = np.array([PRIOR[: 13 - k].sum() for k in range(13)])
     var_y = np.append(s2[:13] / weight, 0.015**2)
     latest = np.arange(12, -1, -1)
-    proc, est, _, _ = _mack_bf_msep(PRIOR, latest, y, s2, var_y, 0.10)
+    proc, est, _, _ = cl.Benktander._mack_bf_msep(PRIOR, latest, y, s2, var_y, 0.10)
     reserve = PRIOR * (1 - np.cumsum(y)[latest])
     np.testing.assert_allclose(reserve, RESERVE, atol=1)
     np.testing.assert_allclose(np.sqrt(proc), PROC_ERR, atol=1)
@@ -243,19 +243,53 @@ def test_apriori_cv_raises_only_the_parameter_risk(raa):
         raa, sample_weight=prior
     )
     np.testing.assert_allclose(low.process_risk_.values, high.process_risk_.values)
-    assert (
-        high.parameter_risk_.values[0, 0, 1:, 0]
-        > low.parameter_risk_.values[0, 0, 1:, 0]
-    ).all()
+    lo = low.parameter_risk_.values[0, 0, 1:, 0]
+    hi = high.parameter_risk_.values[0, 0, 1:, 0]
+    ibnr = low.ibnr_.values[0, 0, 1:, 0]
+    # With apriori_cv=0 the parameter risk comes from the pattern alone.
+    assert (lo > 0).all()
+    # est = (U**2 + se**2) * var_z + se**2 * (1 - z)**2 with se = cv * U and
+    # ibnr = U * (1 - z), so the apriori_cv=0 fit fixes the apriori_cv=0.2 one.
+    np.testing.assert_allclose(hi**2, (1 + 0.2**2) * lo**2 + (0.2 * ibnr) ** 2)
 
 
-def test_runs_on_a_multi_index_triangle(clrd):
+def test_late_origins_with_no_losses_keep_their_age(raa):
+    tri = raa.copy()
+    tri.values = np.where(np.arange(10)[:, None] >= 8, np.nan, raa.values)
+    prior = raa.latest_diagonal * 0 + 40_000
+    model = cl.BornhuetterFerguson(mack_stats=True).fit(tri, sample_weight=prior)
+    s2 = model.bf_sigma2_.values[0, 0, 0]
+    process = model.process_risk_.values[0, 0, -2:, 0]
+    expected = np.sqrt(40_000 * np.array([s2[2:].sum(), s2[1:].sum()]))
+    np.testing.assert_allclose(process, expected)
+
+
+def test_multi_index_fit_matches_each_lob_alone(clrd):
     lob = clrd.groupby("LOB").sum()
-    model = cl.BornhuetterFerguson(apriori=0.7, mack_stats=True, apriori_cv=0.1)
-    model.fit(lob["CumPaidLoss"], sample_weight=lob["EarnedPremDIR"].latest_diagonal)
-    assert model.mack_std_err_.shape == model.ultimate_.shape
+    tri, prem = lob["CumPaidLoss"], lob["EarnedPremDIR"].latest_diagonal
+    kwargs = dict(apriori=0.7, mack_stats=True, apriori_cv=0.1)
+    model = cl.BornhuetterFerguson(**kwargs).fit(tri, sample_weight=prem)
     assert model.total_mack_std_err_.shape == (6, 1)
     assert np.isfinite(model.total_mack_std_err_.values).all()
+    for i in range(tri.shape[0]):
+        alone = cl.BornhuetterFerguson(**kwargs).fit(
+            tri.iloc[i], sample_weight=prem.iloc[i]
+        )
+        for name in (
+            "process_risk_",
+            "parameter_risk_",
+            "mack_std_err_",
+            "bf_sigma2_",
+        ):
+            np.testing.assert_allclose(
+                getattr(model, name).values[i : i + 1],
+                getattr(alone, name).values,
+                err_msg=name,
+            )
+        np.testing.assert_allclose(
+            model.total_mack_std_err_.values[i],
+            alone.total_mack_std_err_.values[0],
+        )
 
 
 def test_total_is_nan_when_an_origin_has_no_estimate(clrd):
