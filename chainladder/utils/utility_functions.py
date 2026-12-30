@@ -721,7 +721,7 @@ def concat(
             for other in labels[1:]
         )
 
-    def repeated_labels(labels) -> list:
+    def repeated_labels(labels: ArrayLike) -> list:
         """Return each label that occurs more than once in ``labels``, once."""
         labels = pd.Index(labels)
         repeated = labels[labels.duplicated()].unique()

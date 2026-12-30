@@ -610,36 +610,18 @@ def test_concat_axis1(raa: Triangle) -> None:
     assert set(result.columns) == {"A", "B"}
 
 
-def test_concat_axis1_duplicate_columns(raa: Triangle) -> None:
-    """
-    Concat two triangles along the column axis with the same column names. Raise a ValueError since
-    columns must be unique.
-
-    Parameters
-    ----------
-    raa: Triangle
-        The raa sample data set.
-
-    Returns
-    -------
-    None
-
-    """
-    with pytest.raises(ValueError, match="Column labels repeat"):
-        cl.concat([raa, raa], axis=1)
-
-
 @pytest.mark.parametrize(
     "axis, message",
     [
         (0, r"Index labels repeat across the triangles: \[\{'Total': 'Total'\}\]"),
+        (1, r"Column labels repeat across the triangles: \['values'\]"),
         (2, r"Origin periods repeat across the triangles: \['1986-01-01'\]"),
         (3, r"Development periods repeat across the triangles: \[72\]"),
     ],
 )
 def test_concat_repeated_labels_raise(raa: Triangle, axis: int, message: str) -> None:
     """Concat names the labels that repeat along the concatenation axis."""
-    if axis == 0:
+    if axis in (0, 1):
         pieces = [raa, raa]
     elif axis == 2:
         pieces = [raa.iloc[:, :, :6, :], raa.iloc[:, :, 5:, :]]
