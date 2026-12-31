@@ -319,3 +319,59 @@ class IncrementalAdditive(DevelopmentBase):
         ]:
             X_new.__dict__[item] = self.__dict__[item]
         return X_new
+
+    def _mack_variance(self, pattern, tail_cv):
+        """
+        Estimate the Mack (2008) variance parameters from the fitted triangle.
+
+        ``pattern`` holds the pattern increments ``y`` with the tail share last,
+        one row per index and column. The method takes the incremental ratios
+        ``tri_zeta`` and the exposure ``sample_weight`` from the fit and returns
+        ``s2`` and the variance of each pattern increment ``var_y``, both shaped
+        like ``pattern``. ``tail_cv`` sets the variance of the tail share.
+        """
+        x = self.tri_zeta.set_backend("numpy").values
+        u = self.sample_weight.set_backend("numpy").values[..., 0]
+        u = np.broadcast_to(u, x.shape[:3])
+        s2 = np.full(pattern.shape, np.nan)
+        var_y = np.full(pattern.shape, np.nan)
+        for a in range(x.shape[0]):
+            for b in range(x.shape[1]):
+                s2[a, b], var_y[a, b] = _mack_bf_parameters(
+                    x[a, b], u[a, b], pattern[a, b], tail_cv
+                )
+        return s2, var_y
+
+
+def _mack_bf_parameters(x, prior, y, tail_cv):
+    """
+    Estimate the Mack (2008) variance parameters for one triangle.
+
+    ``x`` holds incremental losses as a ratio of ``prior`` by origin and
+    development age, ``prior`` the apriori ultimates by origin and ``y`` the
+    pattern increments with the tail share last. Equation (4) gives ``s2`` for
+    ages with at least two observations. A least squares line of ``log(s2)`` on
+    ``abs(y)`` fills the other ages and the tail, and the tail gets 0 when its
+    share is 0. Equation (6) gives the variance of each pattern increment, and
+    ``tail_cv`` sets the variance of the tail share.
+    """
+    n_dev = x.shape[-1]
+    s2 = np.full(n_dev + 1, np.nan)
+    weight = np.zeros(n_dev)
+    ok_prior = np.isfinite(prior) & (prior > 0)
+    for k in range(n_dev):
+        seen = np.isfinite(x[:, k]) & ok_prior
+        weight[k] = prior[seen].sum()
+        if seen.sum() >= 2:
+            resid = prior[seen] * (x[seen, k] - y[k]) ** 2
+            s2[k] = resid.sum() / (seen.sum() - 1)
+    fit = np.isfinite(s2) & (s2 > 0)
+    if fit.sum() >= 2:
+        slope, intercept = np.polyfit(np.abs(y[fit]), np.log(s2[fit]), 1)
+        fill = ~np.isfinite(s2)
+        s2[fill] = np.exp(intercept + slope * np.abs(y[fill]))
+    if y[-1] == 0:
+        s2[-1] = 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        var_y = np.append(s2[:n_dev] / weight, (tail_cv * y[-1]) ** 2)
+    return s2, var_y
