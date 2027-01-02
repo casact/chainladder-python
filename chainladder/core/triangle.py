@@ -1217,7 +1217,7 @@ class Triangle(TriangleBase):
         a = X.iloc[0, 0] * 0
         a = a + a.nan_triangle
         if X.array_backend == "sparse":
-            a = a - a[a.valuation < a.valuation_date]
+            a = a[a.valuation == a.valuation_date]
         if sample_weight:
             X = X * a + sample_weight * a
         else:
